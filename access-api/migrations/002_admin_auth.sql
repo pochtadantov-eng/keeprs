@@ -1,6 +1,6 @@
 create table if not exists admin_credentials (
   id text primary key,
-  user_id text not null,
+  user_id text not null unique,
   credential_id text not null unique,
   public_key text not null,
   counter bigint not null default 0,

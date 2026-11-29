@@ -120,6 +120,7 @@ export async function registrationOptions(request, userId) {
 export async function verifyRegistration(request, body) {
   const record = await takeChallenge(String(body.challengeKey || ""), "register");
   if (!record) return { ok: false, reason: "bad_challenge" };
+  if (!(await bootstrapAllowed())) return { ok: false, reason: "bootstrap_closed" };
   const verification = await verifyRegistrationResponse({
     response: body.response,
     expectedChallenge: record.challenge,
@@ -131,11 +132,14 @@ export async function verifyRegistration(request, body) {
     return { ok: false, reason: "registration_failed" };
   }
   const { credential } = verification.registrationInfo;
-  await sql(
-    `insert into admin_credentials (id, credential_id, public_key, counter, transports)
-     values ($1, $2, $3, $4, $5)`,
+  const inserted = await sql(
+    `insert into admin_credentials (id, user_id, credential_id, public_key, counter, transports)
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict (user_id) do nothing
+     returning id`,
     [
       randomId(),
+      record.user_id,
       credential.id,
       Buffer.from(credential.publicKey).toString("base64url"),
       Number(credential.counter || 0),
@@ -144,6 +148,7 @@ export async function verifyRegistration(request, body) {
         : "",
     ],
   );
+  if (!inserted.length) return { ok: false, reason: "bootstrap_closed" };
   return { ok: true, userId: record.user_id };
 }
 
