@@ -1,4 +1,4 @@
 {
-  "apiBase": "",
+  "apiBase": "https://keeprs-access.apps.grok.bot",
   "deviceSecret": "a844edba3890dc57595693c24d188890cf6e4d4b7e78183f"
 }
