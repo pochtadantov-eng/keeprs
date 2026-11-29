@@ -20,17 +20,17 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; background: radial-gradient(1200px 600px at 10% -10%, #1a2a40 0%, var(--bg) 55%); color: var(--fg); font: 15px/1.45 var(--font); }
-  main { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
+  main { max-width: 820px; margin: 0 auto; padding: 28px 18px 64px; }
   h1 { margin: 0 0 6px; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
   .sub { margin: 0 0 22px; color: var(--dim); }
   .card { background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border); border-radius: 18px; padding: 16px; margin-bottom: 14px; backdrop-filter: blur(8px); }
   .card h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); }
   label { display: block; font-size: 13px; color: var(--dim); margin: 0 0 6px; }
-  input, select, textarea {
+  input, select {
     width: 100%; border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
     color: var(--fg); font: inherit; padding: 12px 14px; outline: none;
   }
-  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input:focus, select:focus { border-color: var(--accent); }
   .row { display: grid; gap: 10px; margin-bottom: 12px; }
   @media (min-width: 640px) { .row.two { grid-template-columns: 1fr 1fr; } }
   .btns { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -55,25 +55,34 @@
   .pill { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
   .pill.allowed { background: color-mix(in srgb, var(--green) 22%, transparent); color: var(--green); }
   .pill.blocked { background: color-mix(in srgb, var(--red) 22%, transparent); color: var(--red); }
+  .pill.pending { background: color-mix(in srgb, var(--dim) 22%, transparent); color: var(--dim); }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .actions button { padding: 8px 10px; font-size: 13px; }
   .empty { color: var(--dim); padding: 18px 4px; }
   .mode { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .meta { color: var(--dim); font-size: 12px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Доступ к приложению</h1>
-  <p class="sub">Выдавайте доступ по ID с телефона и блокируйте пользователей. Список хранится в репозитории и подхватывается приложением.</p>
+  <h1>Кто пользуется Keeprs</h1>
+  <p class="sub">Список устройств, которые открывали приложение. Можно выдать доступ или заблокировать.</p>
 
   <section class="card">
-    <h2>Токен GitHub</h2>
-    <label for="token">Personal Access Token (contents:write)</label>
-    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_… или github_pat_…">
-    <p class="hint">Токен остаётся только в этом браузере (localStorage). Fine-grained: Contents Read/Write на репозиторий keeprs. Классический: scope <code>repo</code>.</p>
+    <h2>Доступ к списку</h2>
+    <div class="row two">
+      <div>
+        <label for="pin">Админ PIN</label>
+        <input id="pin" type="password" autocomplete="off" spellcheck="false" placeholder="keeprs">
+      </div>
+      <div>
+        <label for="token">GitHub token (запасной)</label>
+        <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="только если API ещё нет">
+      </div>
+    </div>
+    <p class="hint" id="source-hint">Загрузка конфигурации…</p>
     <div class="btns" style="margin-top:12px">
-      <button type="button" id="save-token">Сохранить токен</button>
-      <button type="button" class="secondary" id="clear-token">Удалить</button>
+      <button type="button" id="save-creds">Сохранить</button>
       <button type="button" class="secondary" id="reload">Обновить список</button>
     </div>
   </section>
@@ -81,13 +90,12 @@
   <section class="card">
     <h2>Режим</h2>
     <div class="mode">
-      <select id="mode" style="max-width:280px">
-        <option value="allowlist">Только разрешённые</option>
+      <select id="mode" style="max-width:320px">
         <option value="open">Открыто для всех (кроме заблокированных)</option>
+        <option value="allowlist">Только разрешённые</option>
       </select>
       <button type="button" id="save-mode">Применить режим</button>
     </div>
-    <p class="hint">В режиме «только разрешённые» новый ID видит экран ожидания, пока вы не нажмёте «Разрешить».</p>
   </section>
 
   <section class="card">
@@ -109,7 +117,7 @@
   </section>
 
   <section class="card">
-    <h2>Пользователи</h2>
+    <h2>Пользователи <span id="count"></span></h2>
     <div id="list"><div class="empty">Загрузка…</div></div>
   </section>
 </main>
@@ -120,10 +128,14 @@ const REPO = "pochtadantov-eng/keeprs";
 const PATH = "access/registry.json";
 const BRANCH = "main";
 const RAW = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/${PATH}`;
+const CONFIG_RAW = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/access/config.json`;
 const LS_TOKEN = "keeprs-access-gh-token";
+const LS_PIN = "keeprs-access-admin-pin";
 
 const $ = (s) => document.querySelector(s);
-let registry = { version: 1, mode: "allowlist", users: {} };
+let apiBase = "";
+let registry = { version: 1, mode: "open", users: {} };
+let users = [];
 let sha = null;
 
 function toast(msg) {
@@ -133,27 +145,65 @@ function toast(msg) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => t.classList.remove("show"), 2400);
 }
-
-function normId(v) {
-  return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+function normId(v) { return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase(); }
+function pin() { return ($("#pin").value || localStorage.getItem(LS_PIN) || "keeprs").trim(); }
+function token() { return ($("#token").value || localStorage.getItem(LS_TOKEN) || "").trim(); }
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function ago(ts) {
+  if (!ts) return "";
+  const ms = Date.now() - new Date(ts).getTime();
+  if (ms < 60000) return "только что";
+  if (ms < 3600000) return Math.floor(ms / 60000) + " мин назад";
+  if (ms < 86400000) return Math.floor(ms / 3600000) + " ч назад";
+  return Math.floor(ms / 86400000) + " дн назад";
+}
+function fmt(ts) {
+  try { return new Date(ts).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }); }
+  catch { return String(ts || ""); }
+}
+function labelStatus(s) {
+  if (s === "allowed") return "разрешён";
+  if (s === "blocked") return "блок";
+  return "ожидание";
 }
 
-function token() {
-  return ($("#token").value || localStorage.getItem(LS_TOKEN) || "").trim();
+async function loadConfig() {
+  try {
+    const res = await fetch(CONFIG_RAW + "?t=" + Date.now(), { cache: "no-store" });
+    if (res.ok) {
+      const cfg = await res.json();
+      apiBase = String(cfg.apiBase || "").replace(/\/$/, "");
+    }
+  } catch (_) {}
+  $("#source-hint").textContent = apiBase
+    ? ("Онлайн API: " + apiBase)
+    : "API ещё не подключён — используется GitHub-реестр. После публикации access-api список станет живым.";
 }
 
-function apiHeaders(write) {
-  const t = token();
-  if (!t) throw new Error("Сначала сохраните GitHub-токен");
-  const h = { Accept: "application/vnd.github+json", Authorization: "Bearer " + t, "X-GitHub-Api-Version": "2022-11-28" };
-  if (write) h["Content-Type"] = "application/json";
-  return h;
+async function loadFromApi() {
+  const res = await fetch(apiBase + "/api/users", {
+    headers: { "x-admin-pin": pin() },
+    cache: "no-store",
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error === "unauthorized" ? "Неверный PIN" : (data.message || data.error || res.status));
+  users = data.users || [];
+  registry.mode = data.mode || "open";
+  $("#mode").value = registry.mode;
 }
 
-async function loadRegistry() {
+async function loadFromGithub() {
   const t = token();
   if (t) {
-    const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${PATH}?ref=${BRANCH}`, { headers: apiHeaders(false) });
+    const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${PATH}?ref=${BRANCH}`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: "Bearer " + t,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
     if (!res.ok) throw new Error("GitHub API: " + res.status);
     const data = await res.json();
     sha = data.sha;
@@ -165,66 +215,59 @@ async function loadRegistry() {
     if (!res.ok) throw new Error("Не удалось загрузить реестр");
     registry = await res.json();
   }
-  $("#mode").value = registry.mode === "open" ? "open" : "allowlist";
-  renderList();
+  $("#mode").value = registry.mode === "allowlist" ? "allowlist" : "open";
+  users = Object.keys(registry.users || {}).map((id) => Object.assign({ id }, registry.users[id]));
 }
 
-async function saveRegistry(message) {
-  if (!sha) {
-    // refresh sha first
-    await loadRegistry();
-    if (!sha) throw new Error("Нужен токен, чтобы сохранять изменения");
-  }
-  const body = JSON.stringify(registry, null, 2) + "\n";
-  const content = btoa(unescape(encodeURIComponent(body)));
-  const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${PATH}`, {
-    method: "PUT",
-    headers: apiHeaders(true),
-    body: JSON.stringify({ message, content, sha, branch: BRANCH }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || ("GitHub API: " + res.status));
-  }
-  const data = await res.json();
-  sha = data.content && data.content.sha;
-  registry.updatedAt = new Date().toISOString();
+async function loadAll() {
+  await loadConfig();
+  if (apiBase) await loadFromApi();
+  else await loadFromGithub();
   renderList();
 }
 
 function renderList() {
-  const users = registry.users || {};
-  const ids = Object.keys(users).sort((a, b) => (users[b].updatedAt || "").localeCompare(users[a].updatedAt || ""));
-  if (!ids.length) {
-    $("#list").innerHTML = '<div class="empty">Пока никого нет. Вставьте ID с экрана ожидания на телефоне.</div>';
+  $("#count").textContent = users.length ? ("· " + users.length) : "";
+  if (!users.length) {
+    $("#list").innerHTML = '<div class="empty">Пока никто не заходил. Как только откроют приложение — появятся здесь.</div>';
     return;
   }
+  const sorted = users.slice().sort((a, b) => String(b.lastSeen || b.updatedAt || "").localeCompare(String(a.lastSeen || a.updatedAt || "")));
   $("#list").innerHTML = `<table>
-    <thead><tr><th>ID</th><th>Статус</th><th>Имя</th><th></th></tr></thead>
-    <tbody>${ids.map((id) => {
-      const u = users[id] || {};
-      const st = u.status === "blocked" ? "blocked" : "allowed";
+    <thead><tr><th>ID</th><th>Статус</th><th>Активность</th><th></th></tr></thead>
+    <tbody>${sorted.map((u) => {
+      const st = u.status === "blocked" ? "blocked" : u.status === "allowed" ? "allowed" : "pending";
       return `<tr>
-        <td class="id">${id}</td>
-        <td><span class="pill ${st}">${st === "allowed" ? "разрешён" : "блок"}</span></td>
-        <td>${escapeHtml(u.name || "—")}</td>
+        <td><div class="id">${escapeHtml(u.id)}</div><div class="meta">${escapeHtml(u.name || "без имени")}${u.platform ? " · " + escapeHtml(u.platform) : ""}</div></td>
+        <td><span class="pill ${st}">${labelStatus(st)}</span></td>
+        <td><div>${escapeHtml(ago(u.lastSeen || u.updatedAt))}</div><div class="meta">${escapeHtml(fmt(u.lastSeen || u.updatedAt))}${u.hits != null ? " · ×" + u.hits : ""}</div></td>
         <td class="actions">
-          <button type="button" data-act="allow" data-id="${id}">Разрешить</button>
-          <button type="button" class="danger" data-act="block" data-id="${id}">Блок</button>
-          <button type="button" class="secondary" data-act="remove" data-id="${id}">Удалить</button>
+          <button type="button" data-act="allow" data-id="${escapeHtml(u.id)}">Разрешить</button>
+          <button type="button" class="danger" data-act="block" data-id="${escapeHtml(u.id)}">Блок</button>
+          <button type="button" class="secondary" data-act="remove" data-id="${escapeHtml(u.id)}">Удалить</button>
         </td>
       </tr>`;
     }).join("")}</tbody>
   </table>`;
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
 async function setUser(id, status, name) {
   const uid = normId(id);
   if (uid.length < 4) throw new Error("Слишком короткий ID");
+  if (apiBase) {
+    const res = await fetch(apiBase + "/api/users", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-admin-pin": pin() },
+      body: JSON.stringify({ id: uid, status, name: name || "" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || data.error || res.status);
+    await loadFromApi();
+    renderList();
+    return;
+  }
+  if (!token()) throw new Error("Нужен PIN API или GitHub-токен");
+  if (!sha) await loadFromGithub();
   registry.users = registry.users || {};
   const prev = registry.users[uid] || {};
   registry.users[uid] = {
@@ -234,35 +277,78 @@ async function setUser(id, status, name) {
   };
   if (!registry.users[uid].name) delete registry.users[uid].name;
   registry.updatedAt = registry.users[uid].updatedAt;
-  await saveRegistry(`access: ${status === "allowed" ? "allow" : "block"} ${uid}`);
+  await saveGithub(`access: ${status === "allowed" ? "allow" : "block"} ${uid}`);
+  users = Object.keys(registry.users).map((id) => Object.assign({ id }, registry.users[id]));
+  renderList();
 }
 
 async function removeUser(id) {
   const uid = normId(id);
+  if (apiBase) {
+    const res = await fetch(apiBase + "/api/users?id=" + encodeURIComponent(uid), {
+      method: "DELETE",
+      headers: { "x-admin-pin": pin() },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || data.error || res.status);
+    await loadFromApi();
+    renderList();
+    return;
+  }
   delete (registry.users || {})[uid];
   registry.updatedAt = new Date().toISOString();
-  await saveRegistry(`access: remove ${uid}`);
+  await saveGithub(`access: remove ${uid}`);
+  users = Object.keys(registry.users || {}).map((id) => Object.assign({ id }, registry.users[id]));
+  renderList();
 }
 
-$("#save-token").onclick = () => {
+async function saveGithub(message) {
+  if (!sha) throw new Error("Нужен GitHub-токен");
+  const body = JSON.stringify(registry, null, 2) + "\n";
+  const content = btoa(unescape(encodeURIComponent(body)));
+  const res = await fetch(`https://api.github.com/repos/${REPO}/contents/${PATH}`, {
+    method: "PUT",
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: "Bearer " + token(),
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ message, content, sha, branch: BRANCH }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || ("GitHub API: " + res.status));
+  }
+  const data = await res.json();
+  sha = data.content && data.content.sha;
+}
+
+$("#save-creds").onclick = () => {
+  const p = $("#pin").value.trim();
   const t = $("#token").value.trim();
-  if (!t) { toast("Вставьте токен"); return; }
-  localStorage.setItem(LS_TOKEN, t);
-  toast("Токен сохранён");
-  loadRegistry().catch((e) => toast(e.message || String(e)));
+  if (p) localStorage.setItem(LS_PIN, p);
+  if (t) localStorage.setItem(LS_TOKEN, t);
+  toast("Сохранено");
+  loadAll().catch((e) => toast(e.message || String(e)));
 };
-$("#clear-token").onclick = () => {
-  localStorage.removeItem(LS_TOKEN);
-  $("#token").value = "";
-  sha = null;
-  toast("Токен удалён");
-};
-$("#reload").onclick = () => loadRegistry().then(() => toast("Обновлено")).catch((e) => toast(e.message || String(e)));
+$("#reload").onclick = () => loadAll().then(() => toast("Обновлено")).catch((e) => toast(e.message || String(e)));
 $("#save-mode").onclick = async () => {
   try {
-    registry.mode = $("#mode").value === "open" ? "open" : "allowlist";
-    registry.updatedAt = new Date().toISOString();
-    await saveRegistry("access: set mode " + registry.mode);
+    const mode = $("#mode").value === "allowlist" ? "allowlist" : "open";
+    if (apiBase) {
+      const res = await fetch(apiBase + "/api/users", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-admin-pin": pin() },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || data.error || res.status);
+    } else {
+      registry.mode = mode;
+      registry.updatedAt = new Date().toISOString();
+      await saveGithub("access: set mode " + mode);
+    }
     toast("Режим сохранён");
   } catch (e) { toast(e.message || String(e)); }
 };
@@ -293,8 +379,9 @@ $("#list").onclick = async (e) => {
   btn.disabled = false;
 };
 
+$("#pin").value = localStorage.getItem(LS_PIN) || "";
 $("#token").value = localStorage.getItem(LS_TOKEN) || "";
-loadRegistry().catch((e) => {
+loadAll().catch((e) => {
   $("#list").innerHTML = `<div class="empty">${escapeHtml(e.message || String(e))}</div>`;
 });
 </script>

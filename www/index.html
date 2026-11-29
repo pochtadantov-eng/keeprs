@@ -1891,20 +1891,23 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
     </div>
     <div class="sh-body sh-scroll">
       <div class="dev-sect">
-        <div class="dev-ttl">Доступ</div>
-        <p class="dev-hint">ID этого устройства. Владелец выдаёт/блокирует доступ в admin.html или через Actions → Access control.</p>
+        <div class="dev-ttl">Доступ и пользователи</div>
+        <p class="dev-hint">ID этого устройства. Ниже — кто открывал приложение (онлайн-список). Выдача/блок — кнопками в списке.</p>
         <div class="dev-access-id" id="dev-access-id">—</div>
         <div class="dev-btn-row" style="margin-bottom:10px">
           <button class="btn-big secondary" id="dev-access-copy" type="button">Скопировать ID</button>
-          <button class="btn-big primary" id="dev-access-check" type="button">Проверить</button>
+          <button class="btn-big primary" id="dev-access-check" type="button">Обновить список</button>
         </div>
         <div class="dev-live" id="dev-access-status">—</div>
         <label class="dev-field">
-          <input id="dev-access-token" type="password" placeholder="GitHub token для управления" autocomplete="off" spellcheck="false" aria-label="GitHub token" />
+          <input id="dev-access-pin" type="password" placeholder="Админ PIN (по умолчанию keeprs)" autocomplete="off" spellcheck="false" aria-label="Admin PIN" />
         </label>
-        <p class="dev-hint">Токен нужен только владельцу, чтобы разрешать и блокировать с телефона. Хранится локально.</p>
+        <label class="dev-field">
+          <input id="dev-access-token" type="password" placeholder="GitHub token (запасной)" autocomplete="off" spellcheck="false" aria-label="GitHub token" />
+        </label>
+        <p class="dev-hint">PIN — для списка и управления. GitHub-токен нужен только если API ещё не подключён.</p>
         <div class="dev-btn-row" style="margin-bottom:10px">
-          <button class="btn-big secondary" id="dev-access-save-token" type="button">Сохранить токен</button>
+          <button class="btn-big secondary" id="dev-access-save-token" type="button">Сохранить PIN/токен</button>
           <button class="btn-big primary" id="dev-access-allow-me" type="button">Разрешить себе</button>
         </div>
         <label class="dev-field">
@@ -1914,6 +1917,7 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
           <button class="btn-big primary" id="dev-access-allow" type="button">Разрешить</button>
           <button class="btn-big secondary" id="dev-access-block" type="button">Блок</button>
         </div>
+        <div class="dev-ttl" style="margin-top:8px">Список пользователей</div>
         <div id="dev-access-list"></div>
       </div>
       <div class="dev-sect">
@@ -2004,13 +2008,15 @@ function haptic(kind) {
   try { H.impact({ style: HAPTIC[kind] || "LIGHT" }); } catch (_) {}
 }
 
-// ===== Access control (device ID + remote allow/block) =====
+// ===== Access control (device ID + remote allow/block + user list) =====
 const ACCESS_REPO = "pochtadantov-eng/keeprs";
 const ACCESS_PATH = "access/registry.json";
 const ACCESS_BRANCH = "main";
 const ACCESS_RAW = `https://raw.githubusercontent.com/${ACCESS_REPO}/${ACCESS_BRANCH}/${ACCESS_PATH}`;
+const ACCESS_CONFIG_RAW = `https://raw.githubusercontent.com/${ACCESS_REPO}/${ACCESS_BRANCH}/access/config.json`;
 const ACCESS_LS_ID = "keeprs-user-id";
 const ACCESS_LS_TOKEN = "keeprs-access-gh-token";
+const ACCESS_LS_PIN = "keeprs-access-admin-pin";
 const ACCESS_LS_CACHE = "keeprs-access-cache";
 
 function accessNormId(v) {
@@ -2035,6 +2041,8 @@ const Access = {
   id: ACCESS_USER_ID,
   status: "checking", // checking | pending | allowed | blocked | offline
   registry: null,
+  users: [],
+  apiBase: "",
   sha: null,
   timer: null,
   busy: false,
@@ -2048,6 +2056,18 @@ function accessSetToken(t) {
     if (t) localStorage.setItem(ACCESS_LS_TOKEN, t);
     else localStorage.removeItem(ACCESS_LS_TOKEN);
   } catch (_) {}
+}
+function accessAdminPin() {
+  try { return (localStorage.getItem(ACCESS_LS_PIN) || "").trim() || "keeprs"; } catch (_) { return "keeprs"; }
+}
+function accessSetAdminPin(p) {
+  try { localStorage.setItem(ACCESS_LS_PIN, (p || "").trim()); } catch (_) {}
+}
+function accessPlatform() {
+  if (window.Capacitor && window.Capacitor.getPlatform) {
+    try { return String(window.Capacitor.getPlatform() || "native"); } catch (_) {}
+  }
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ? "ios-web" : "web";
 }
 function accessReadCache() {
   try { return JSON.parse(localStorage.getItem(ACCESS_LS_CACHE) || "null"); } catch (_) { return null; }
@@ -2067,6 +2087,14 @@ function accessResolveStatus(registry) {
   if (u && u.status === "allowed") return "allowed";
   if (registry.mode === "open") return "allowed";
   return "pending";
+}
+async function accessLoadConfig() {
+  try {
+    const res = await fetch(ACCESS_CONFIG_RAW + "?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) return;
+    const cfg = await res.json();
+    Access.apiBase = String(cfg.apiBase || "").replace(/\/$/, "");
+  } catch (_) {}
 }
 async function accessFetchRegistry() {
   const tok = accessToken();
@@ -2117,9 +2145,70 @@ async function accessSaveRegistry(message) {
   const data = await res.json();
   Access.sha = data.content && data.content.sha;
 }
+async function accessApi(path, opts) {
+  if (!Access.apiBase) throw new Error("API не настроен");
+  const headers = Object.assign({ "content-type": "application/json" }, (opts && opts.headers) || {});
+  const res = await fetch(Access.apiBase + path, Object.assign({}, opts, { headers, cache: "no-store" }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || ("API " + res.status));
+  return data;
+}
+async function accessHeartbeat() {
+  const data = await accessApi("/api/heartbeat", {
+    method: "POST",
+    body: JSON.stringify({ id: Access.id, platform: accessPlatform() }),
+  });
+  Access.registry = {
+    mode: data.mode || "open",
+    users: Access.registry && Access.registry.users ? Access.registry.users : {},
+    updatedAt: new Date().toISOString(),
+  };
+  if (data.user) {
+    Access.registry.users[data.user.id] = {
+      status: data.user.status,
+      name: data.user.name,
+      platform: data.user.platform,
+      lastSeen: data.user.lastSeen,
+      hits: data.user.hits,
+    };
+  }
+  return data.status || "pending";
+}
+async function accessFetchUsers() {
+  if (!Access.apiBase) {
+    const users = (Access.registry && Access.registry.users) || {};
+    Access.users = Object.keys(users).map(id => Object.assign({ id }, users[id]));
+    return Access.users;
+  }
+  try {
+    const data = await accessApi("/api/users", {
+      headers: { "x-admin-pin": accessAdminPin() },
+    });
+    Access.users = data.users || [];
+    Access.registry = Access.registry || { users: {}, mode: data.mode || "open" };
+    Access.registry.mode = data.mode || Access.registry.mode || "open";
+    const map = {};
+    Access.users.forEach(u => { map[u.id] = u; });
+    Access.registry.users = map;
+    return Access.users;
+  } catch (_) {
+    const users = (Access.registry && Access.registry.users) || {};
+    Access.users = Object.keys(users).map(id => Object.assign({ id }, users[id]));
+    return Access.users;
+  }
+}
 async function accessSetUser(id, status, name) {
   const uid = accessNormId(id);
   if (uid.length < 4) throw new Error("Короткий ID");
+  if (Access.apiBase) {
+    await accessApi("/api/users", {
+      method: "POST",
+      headers: { "x-admin-pin": accessAdminPin() },
+      body: JSON.stringify({ id: uid, status, name: name || "" }),
+    });
+    await accessFetchUsers();
+    return;
+  }
   if (!Access.registry) Access.registry = await accessFetchRegistry();
   Access.registry.users = Access.registry.users || {};
   const prev = Access.registry.users[uid] || {};
@@ -2160,26 +2249,58 @@ function accessApplyGate() {
     statusEl.textContent = "Статус: ожидание";
   }
 }
+function accessFmtAgo(ts) {
+  if (!ts) return "";
+  const ms = Date.now() - new Date(ts).getTime();
+  if (!(ms >= 0)) return "";
+  if (ms < 60000) return "сейчас";
+  if (ms < 3600000) return Math.floor(ms / 60000) + " мин";
+  if (ms < 86400000) return Math.floor(ms / 3600000) + " ч";
+  return Math.floor(ms / 86400000) + " дн";
+}
 function accessRenderDev() {
   const idEl = $("#dev-access-id");
   if (!idEl) return;
   idEl.textContent = Access.id;
   const st = $("#dev-access-status");
   const map = { allowed: "Разрешён", blocked: "Заблокирован", pending: "Ожидание", offline: "Офлайн", checking: "Проверка…" };
-  st.textContent = "Статус: " + (map[Access.status] || Access.status) + (Access.registry && Access.registry.mode ? " · режим " + Access.registry.mode : "");
+  const mode = Access.registry && Access.registry.mode;
+  st.textContent = "Статус: " + (map[Access.status] || Access.status)
+    + (mode ? " · режим " + mode : "")
+    + (Access.apiBase ? " · онлайн-список" : " · реестр GitHub")
+    + " · пользователей " + ((Access.users && Access.users.length) || Object.keys((Access.registry && Access.registry.users) || {}).length);
   const tokInp = $("#dev-access-token");
-  if (tokInp && !tokInp.value) tokInp.placeholder = accessToken() ? "токен сохранён" : "GitHub token для управления";
+  if (tokInp && !tokInp.value) tokInp.placeholder = accessToken() ? "токен GitHub сохранён" : "GitHub token (запасной)";
+  const pinInp = $("#dev-access-pin");
+  if (pinInp && !pinInp.dataset.filled) {
+    pinInp.placeholder = "Админ PIN (список)";
+  }
   const list = $("#dev-access-list");
   if (!list) return;
-  const users = (Access.registry && Access.registry.users) || {};
-  const ids = Object.keys(users).sort();
-  if (!ids.length) { list.innerHTML = '<p class="dev-hint">Список пуст или ещё не загружен.</p>'; return; }
-  list.innerHTML = ids.map(id => {
-    const u = users[id];
-    const ok = u.status === "allowed";
+  const rows = (Access.users && Access.users.length)
+    ? Access.users.slice().sort((a, b) => String(b.lastSeen || "").localeCompare(String(a.lastSeen || "")))
+    : Object.keys((Access.registry && Access.registry.users) || {}).map(id => Object.assign({ id }, Access.registry.users[id]));
+  if (!rows.length) {
+    list.innerHTML = '<p class="dev-hint">Пока никого нет. Когда откроют приложение — появятся здесь (нужен online API).</p>';
+    return;
+  }
+  list.innerHTML = rows.map(u => {
+    const id = u.id;
+    const stt = u.status || "pending";
+    const ok = stt === "allowed";
+    const bad = stt === "blocked";
+    const label = ok ? "разрешён" : bad ? "блок" : "ожидание";
+    const cls = ok ? "st-ok" : bad ? "st-bad" : "st-ok";
+    const ago = accessFmtAgo(u.lastSeen || u.updatedAt);
+    const meta = [
+      u.name ? String(u.name).replace(/[<>&]/g, "") : "без имени",
+      u.platform || "",
+      ago ? ("был " + ago) : "",
+      u.hits != null ? ("×" + u.hits) : "",
+    ].filter(Boolean).join(" · ");
     return `<div class="dev-user-row" data-id="${id}">
       <div><div class="uid">${id}${id === Access.id ? " · вы" : ""}</div>
-      <div class="meta">${u.name ? String(u.name).replace(/[<>&]/g, "") : "без имени"} · <span class="${ok ? "st-ok" : "st-bad"}">${ok ? "разрешён" : "блок"}</span></div></div>
+      <div class="meta">${meta} · <span class="${cls}">${label}</span></div></div>
       <div class="dev-user-actions">
         <button type="button" class="ok" data-act="allow">✓</button>
         <button type="button" class="bad" data-act="block">✕</button>
@@ -2196,10 +2317,18 @@ async function accessCheck(opts) {
     accessApplyGate();
   }
   try {
-    const reg = await accessFetchRegistry();
-    Access.registry = reg;
-    Access.status = accessResolveStatus(reg);
-    accessWriteCache(Access.status, reg);
+    await accessLoadConfig();
+    if (Access.apiBase) {
+      Access.status = await accessHeartbeat();
+      accessWriteCache(Access.status, { mode: Access.registry && Access.registry.mode });
+      await accessFetchUsers();
+    } else {
+      const reg = await accessFetchRegistry();
+      Access.registry = reg;
+      Access.status = accessResolveStatus(reg);
+      accessWriteCache(Access.status, reg);
+      Access.users = Object.keys(reg.users || {}).map(id => Object.assign({ id }, reg.users[id]));
+    }
   } catch (e) {
     const cache = accessReadCache();
     if (cache && cache.id === Access.id && cache.status === "allowed" && Date.now() - (cache.at || 0) < 36e5 * 24) {
@@ -4121,11 +4250,14 @@ $("#dev-access-check").addEventListener("click", async () => {
   toast(Access.status === "allowed" ? "Доступ есть" : Access.status === "blocked" ? "Заблокирован" : Access.status === "offline" ? "Нет сети" : "Ожидание доступа");
 });
 $("#dev-access-save-token").addEventListener("click", () => {
+  const pin = ($("#dev-access-pin").value || "").trim();
   const t = ($("#dev-access-token").value || "").trim();
-  if (!t) { toast("Вставьте токен"); return; }
-  accessSetToken(t);
+  if (pin) accessSetAdminPin(pin);
+  if (t) accessSetToken(t);
+  if (!pin && !t) { toast("Введите PIN или токен"); return; }
+  $("#dev-access-pin").value = "";
   $("#dev-access-token").value = "";
-  toast("Токен сохранён");
+  toast("Сохранено");
   accessCheck();
 });
 async function devAccessMutate(id, status) {

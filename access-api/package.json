@@ -1,0 +1,17 @@
+{
+  "name": "keeprs-access",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev -p 3456",
+    "build": "next build && node scripts/migrate.mjs",
+    "start": "next start -p ${PORT:-3456}"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "next": "^16.4.6",
+    "pg": "^8.13.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
