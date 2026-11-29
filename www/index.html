@@ -1841,6 +1841,31 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
         </div>
       </div>
       <div class="dev-sect">
+        <div class="dev-ttl">Уведомление на телефон</div>
+        <div class="dev-row">
+          <select id="dev-ntf-token" class="dev-sel">
+            <option value="GRAM">GRAM</option>
+            <option value="USD₮">USD₮</option>
+          </select>
+          <input id="dev-ntf-amount" type="text" inputmode="decimal" class="dev-num" placeholder="43,8" value="43,8" />
+        </div>
+        <div class="dev-row">
+          <span class="dev-nm" style="font-size:14px">Задержка</span>
+          <select id="dev-ntf-delay" class="dev-sel">
+            <option value="3">3 сек</option>
+            <option value="5" selected>5 сек</option>
+            <option value="10">10 сек</option>
+            <option value="0">сразу</option>
+          </select>
+        </div>
+        <label class="dev-row" style="cursor:pointer">
+          <span class="dev-nm" style="font-size:14px;font-weight:500">При «+ Пополнить» тоже слать</span>
+          <input id="dev-ntf-on-in" type="checkbox" checked style="width:20px;height:20px;accent-color:#3388F9" />
+        </label>
+        <p class="dev-hint">Как у Tonkeeper: «Получение 43.8 GRAM…». Нужен .ipa (не Safari). После нажатия сверните приложение или заблокируйте экран.</p>
+        <button class="btn-big primary" id="dev-ntf-send" type="button">Прислать уведомление</button>
+      </div>
+      <div class="dev-sect">
         <div class="dev-ttl">Последние операции</div>
         <ul class="dev-log" id="dev-log"><li class="dev-empty">Пока нет операций</li></ul>
       </div>
@@ -3753,8 +3778,12 @@ function doTx(kind) {
   $("#dev-bal-usdt").value = fmtAmount(state.bal.usdt, state.bal.usdt >= 1 ? 2 : 6);
   $("#dev-tx-amount").value = "";
   // адрес и комментарий оставляем — можно снова слать с того же адреса
-  toast((kind === "in" ? "Получено " : "Отправлено ") + fmtAmount(amt, amt >= 1 ? 2 : 6) + " " + (token === "usdt" ? "USD₮" : "GRAM"));
+  const tokLabel = token === "usdt" ? "USD₮" : "GRAM";
+  toast((kind === "in" ? "Получено " : "Отправлено ") + fmtAmount(amt, amt >= 1 ? 2 : 6) + " " + tokLabel);
   showUpdating(500);
+  if (kind === "in" && $("#dev-ntf-on-in").checked) {
+    scheduleReceiveNotification(amt, tokLabel, +$("#dev-ntf-delay").value || 5).catch(() => {});
+  }
 }
 $("#dev-live-btn").addEventListener("click", async () => {
   try { localStorage.setItem("tonapi-key", $("#dev-key").value.trim()); } catch (_) {}
@@ -3767,6 +3796,74 @@ $("#dev-tx-paste-c").addEventListener("click", e => { e.preventDefault(); pasteD
 ["dev-tx-addr", "dev-tx-cm"].forEach(id => $(`#${id}`).addEventListener("input", syncDevPasteBtns));
 $("#dev-tx-in").addEventListener("click", () => doTx("in"));
 $("#dev-tx-out").addEventListener("click", () => doTx("out"));
+
+// ===== Локальные уведомления (как «Получение 43.8 GRAM…» у Tonkeeper) =====
+// Работает в нативном .ipa через @capacitor/local-notifications. Не remote push — баннер тот же.
+const LN = CAP && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications;
+function ntfFmtAmount(n) {
+  // как в скрине Tonkeeper: точка и без лишних нулей → «43.8»
+  const x = Math.round(n * 1e6) / 1e6;
+  let s = String(x);
+  if (s.indexOf("e") >= 0) s = x.toFixed(6).replace(/\.?0+$/, "");
+  return s;
+}
+function receiveNtfBody(amount, token) {
+  return "Получение " + ntfFmtAmount(amount) + " " + token + "...";
+}
+async function ensureNotifyPermission() {
+  if (LN) {
+    let perm = await LN.checkPermissions();
+    if (perm.display !== "granted") perm = await LN.requestPermissions();
+    if (perm.display !== "granted") throw new Error("Разрешите уведомления для Keeper в Настройках iOS");
+    return "native";
+  }
+  if (typeof Notification !== "undefined") {
+    let p = Notification.permission;
+    if (p === "default") p = await Notification.requestPermission();
+    if (p !== "granted") throw new Error("Нет разрешения на уведомления");
+    return "web";
+  }
+  throw new Error("Уведомления только в .ipa (установите сборку из Actions)");
+}
+async function scheduleReceiveNotification(amount, token, delaySec) {
+  const body = receiveNtfBody(amount, token);
+  const mode = await ensureNotifyPermission();
+  const delay = Math.max(0, delaySec | 0);
+  if (mode === "native") {
+    const id = (Date.now() % 1000000) + 1;
+    const at = new Date(Date.now() + (delay > 0 ? delay * 1000 : 250));
+    await LN.schedule({
+      notifications: [{
+        id,
+        // title пустой — на баннере только имя приложения (Keeper) и строка, как у Tonkeeper
+        title: "\u200b",
+        body,
+        schedule: { at, allowWhileIdle: true },
+        sound: "default",
+        extra: { kind: "receive", amount, token },
+      }],
+    });
+  } else {
+    const fire = () => { try { new Notification("Keeper", { body, tag: "keeprs-recv" }); } catch (_) {} };
+    if (delay > 0) setTimeout(fire, delay * 1000); else fire();
+  }
+  return body;
+}
+$("#dev-ntf-send").addEventListener("click", async () => {
+  const amt = parseNum($("#dev-ntf-amount").value);
+  const token = $("#dev-ntf-token").value || "GRAM";
+  const delay = +$("#dev-ntf-delay").value;
+  if (!isFinite(amt) || amt <= 0) { toast("Введите сумму"); return; }
+  const btn = $("#dev-ntf-send");
+  btn.disabled = true;
+  try {
+    const body = await scheduleReceiveNotification(amt, token, delay);
+    toast(delay > 0 ? ("Через " + delay + " с: " + body + " — сверните приложение") : body);
+  } catch (e) {
+    toast(e && e.message ? e.message : "Не удалось отправить уведомление");
+  }
+  btn.disabled = false;
+});
 
 // Toast
 let toastT = null;

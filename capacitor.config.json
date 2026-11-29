@@ -13,6 +13,9 @@
       "resize": "none",
       "style": "DARK",
       "resizeOnFullScreen": true
+    },
+    "LocalNotifications": {
+      "sound": "default"
     }
   }
 }
