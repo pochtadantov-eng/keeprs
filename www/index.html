@@ -1016,7 +1016,7 @@ html.cap.kb-on .sf-body .cta-row { padding-bottom: 0; }
 .dev-hint { margin: -2px 2px 12px; font-size: 12px; line-height: 16px; color: var(--fg-faint); }
 .dev-ntf-list { display: grid; gap: 8px; margin-bottom: 10px; }
 .dev-ntf-step {
-  display: grid; grid-template-columns: 52px 18px 1fr auto 32px; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 72px 28px 1fr auto 32px; gap: 8px; align-items: center;
   padding: 10px 10px 10px 12px; background: var(--surface); border-radius: 14px;
 }
 .dev-ntf-step .d-in, .dev-ntf-step .a-in {
@@ -1868,7 +1868,7 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
       </div>
       <div class="dev-sect">
         <div class="dev-ttl">Цепочка уведомлений</div>
-        <p class="dev-hint">Каждый шаг: пауза (сек) → «Получение …». Пример: 2с → уведомление → 5с → уведомление → 3с → уведомление.</p>
+        <p class="dev-hint">Каждый шаг: пауза в секундах (можно 30, 60, 120…) → «Получение …». Пример: 2с → ntf → 5с → ntf → 30с → ntf.</p>
         <div class="dev-ntf-list" id="dev-ntf-list"></div>
         <button class="dev-ntf-add" id="dev-ntf-add" type="button">+ Добавить уведомление</button>
         <label class="dev-row" style="cursor:pointer">
@@ -3823,13 +3823,17 @@ let ntfChain = NTF_DEF.map(x => ({ ...x }));
 try {
   const saved = JSON.parse(localStorage.getItem("keeprs-ntf-chain") || "null");
   if (Array.isArray(saved) && saved.length) ntfChain = saved.map(s => ({
-    delay: Math.max(0, +s.delay || 0),
+    delay: Math.max(0, Math.min(86400, parseNum(s.delay) || 0)),
     amount: s.amount != null ? String(s.amount) : "43,8",
     token: s.token === "USD₮" ? "USD₮" : "GRAM",
   }));
 } catch (_) {}
 function saveNtfChain() {
   try { localStorage.setItem("keeprs-ntf-chain", JSON.stringify(ntfChain)); } catch (_) {}
+}
+function clampNtfDelay(n) {
+  if (!isFinite(n) || n < 0) return 0;
+  return Math.min(86400, n); // до 24 часов на шаг
 }
 function ntfFmtAmount(n) {
   const x = Math.round(n * 1e6) / 1e6;
@@ -3848,7 +3852,7 @@ function renderNtfChain() {
   }
   list.innerHTML = ntfChain.map((s, i) => `
     <div class="dev-ntf-step" data-i="${i}">
-      <input class="d-in" type="text" inputmode="decimal" value="${String(s.delay).replace(".", ",")}" aria-label="Пауза сек" />
+      <input class="d-in" type="text" inputmode="numeric" value="${String(s.delay).replace(".", ",")}" placeholder="0" aria-label="Пауза сек" />
       <span class="d-lbl">сек</span>
       <input class="a-in" type="text" inputmode="decimal" value="${String(s.amount)}" aria-label="Сумма" />
       <select class="tok" aria-label="Токен">
@@ -3861,7 +3865,7 @@ function renderNtfChain() {
 function syncNtfChainFromDom() {
   const rows = [...document.querySelectorAll("#dev-ntf-list .dev-ntf-step")];
   ntfChain = rows.map(row => ({
-    delay: Math.max(0, parseNum(row.querySelector(".d-in").value) || 0),
+    delay: clampNtfDelay(parseNum(row.querySelector(".d-in").value) || 0),
     amount: row.querySelector(".a-in").value.trim() || "0",
     token: row.querySelector(".tok").value === "USD₮" ? "USD₮" : "GRAM",
   }));
@@ -3871,7 +3875,7 @@ function readNtfChain() {
   syncNtfChainFromDom();
   return ntfChain.map(s => {
     const amount = parseNum(s.amount);
-    return { delay: Math.max(0, +s.delay || 0), amount, token: s.token, ok: isFinite(amount) && amount > 0 };
+    return { delay: clampNtfDelay(+s.delay || 0), amount, token: s.token, ok: isFinite(amount) && amount > 0 };
   });
 }
 async function ensureNotifyPermission() {
@@ -3895,7 +3899,7 @@ async function scheduleReceiveChain(steps) {
   const mode = await ensureNotifyPermission();
   let acc = 0;
   const plan = list.map((s, i) => {
-    acc += Math.max(0, s.delay);
+    acc += clampNtfDelay(s.delay);
     const atMs = Math.max(acc * 1000, i === 0 && acc === 0 ? 250 : acc * 1000);
     return { ...s, atMs, body: receiveNtfBody(s.amount, s.token) };
   });
