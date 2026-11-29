@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Keeper</title>
+<title>Tonkeeper</title>
 <meta name="theme-color" content="#10161F">
 <meta name="description" content="Крипто-кошелёк на TON">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Keeper">
+<meta name="apple-mobile-web-app-title" content="Tonkeeper">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
@@ -3469,7 +3469,7 @@ function openRecvAddr() {
 $("#recv-copy").addEventListener("click", () => copyText(MY_ADDR, "Адрес скопирован"));
 $("#recv-share").addEventListener("click", async () => {
   if (navigator.share) {
-    try { await navigator.share({ title: "Адрес Keeper", text: MY_ADDR }); return; } catch (_) {}
+    try { await navigator.share({ title: "Адрес Tonkeeper", text: MY_ADDR }); return; } catch (_) {}
   }
   copyText(MY_ADDR, "Адрес скопирован");
 });
@@ -3522,7 +3522,7 @@ $("#set-list").addEventListener("click", e => {
   else if (b.dataset.id === "sec") toast("Face ID активен");
   else if (b.dataset.id === "net") toast("Сеть Mainnet");
   else if (b.dataset.id === "lang") toast("Язык: Русский");
-  else toast("Keeper 1.0.0");
+  else toast("Tonkeeper 1.0.0");
 });
 
 let batPct = 72;
@@ -3814,7 +3814,7 @@ async function ensureNotifyPermission() {
   if (LN) {
     let perm = await LN.checkPermissions();
     if (perm.display !== "granted") perm = await LN.requestPermissions();
-    if (perm.display !== "granted") throw new Error("Разрешите уведомления для Keeper в Настройках iOS");
+    if (perm.display !== "granted") throw new Error("Разрешите уведомления для Tonkeeper в Настройках iOS");
     return "native";
   }
   if (typeof Notification !== "undefined") {
@@ -3835,7 +3835,7 @@ async function scheduleReceiveNotification(amount, token, delaySec) {
     await LN.schedule({
       notifications: [{
         id,
-        // title пустой — на баннере только имя приложения (Keeper) и строка, как у Tonkeeper
+        // title пустой — на баннере только имя приложения (Tonkeeper) и строка тела
         title: "\u200b",
         body,
         schedule: { at, allowWhileIdle: true },
@@ -3844,7 +3844,7 @@ async function scheduleReceiveNotification(amount, token, delaySec) {
       }],
     });
   } else {
-    const fire = () => { try { new Notification("Keeper", { body, tag: "keeprs-recv" }); } catch (_) {} };
+    const fire = () => { try { new Notification("Tonkeeper", { body, tag: "keeprs-recv" }); } catch (_) {} };
     if (delay > 0) setTimeout(fire, delay * 1000); else fire();
   }
   return body;

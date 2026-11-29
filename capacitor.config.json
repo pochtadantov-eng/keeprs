@@ -1,6 +1,6 @@
 {
   "appId": "com.pochtadantov.koshelek",
-  "appName": "Keeper",
+  "appName": "Tonkeeper",
   "webDir": "www",
   "ios": {
     "backgroundColor": "#000000",
