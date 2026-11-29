@@ -1,4 +1,5 @@
-import { adminAuthorized, corsHeaders, json, normId, serverError, sql } from "../../../lib/db";
+import { requireAdminSession } from "../../../lib/auth";
+import { corsHeaders, json, normId, serverError, sql } from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -7,11 +8,8 @@ export async function OPTIONS(request) {
 }
 
 export async function GET(request) {
-  const auth = await adminAuthorized(request);
-  if (!auth.ok) {
-    const status = auth.reason === "admin_pin_unset" ? 503 : auth.reason === "rate_limited" ? 429 : 401;
-    return json(request, { error: auth.reason }, status);
-  }
+  const auth = await requireAdminSession(request);
+  if (!auth.ok) return auth.response;
   try {
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
     const mode = modeRow[0]?.value === "allowlist" ? "allowlist" : "open";
@@ -39,11 +37,8 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const auth = await adminAuthorized(request);
-  if (!auth.ok) {
-    const status = auth.reason === "admin_pin_unset" ? 503 : auth.reason === "rate_limited" ? 429 : 401;
-    return json(request, { error: auth.reason }, status);
-  }
+  const auth = await requireAdminSession(request);
+  if (!auth.ok) return auth.response;
   try {
     const body = await request.json().catch(() => ({}));
     if (body.mode === "open" || body.mode === "allowlist") {
@@ -79,11 +74,8 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
-  const auth = await adminAuthorized(request);
-  if (!auth.ok) {
-    const status = auth.reason === "admin_pin_unset" ? 503 : auth.reason === "rate_limited" ? 429 : 401;
-    return json(request, { error: auth.reason }, status);
-  }
+  const auth = await requireAdminSession(request);
+  if (!auth.ok) return auth.response;
   try {
     const id = normId(
       new URL(request.url).searchParams.get("id") ||

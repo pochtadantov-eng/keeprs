@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-
-const PIN_KEY = "keeprs-access-admin-pin";
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { useCallback, useEffect, useState } from "react";
 
 function fmt(ts) {
   if (!ts) return "—";
@@ -31,58 +30,108 @@ export default function AdminPage() {
   const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
   const [toast, setToast] = useState("");
-
-  useEffect(() => {
-    try {
-      setPin(sessionStorage.getItem(PIN_KEY) || "");
-    } catch {}
-  }, []);
-
-  const headers = useMemo(
-    () => ({
-      "content-type": "application/json",
-      "x-admin-pin": pin || "",
-    }),
-    [pin],
-  );
+  const [authenticated, setAuthenticated] = useState(false);
+  const [bootstrap, setBootstrap] = useState(false);
 
   const showToast = (msg) => {
     setToast(msg);
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => setToast(""), 2200);
+    showToast._t = setTimeout(() => setToast(""), 2400);
   };
 
-  const load = useCallback(async () => {
+  const loadSession = useCallback(async () => {
+    const res = await fetch("/api/admin/session", { cache: "no-store" });
+    const data = await res.json();
+    setAuthenticated(!!data.authenticated);
+    setBootstrap(!!data.bootstrap);
+  }, []);
+
+  const loadUsers = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/users", { headers, cache: "no-store" });
+      const res = await fetch("/api/users", { cache: "no-store" });
       const data = await res.json();
-      if (!res.ok) {
-        const msg =
-          data.error === "unauthorized" ? "Неверный PIN" :
-          data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" :
-          data.error || res.status;
-        throw new Error(msg);
-      }
+      if (!res.ok) throw new Error(data.error === "unauthorized" ? "Нужен вход" : (data.error || res.status));
       setMode(data.mode || "open");
       setUsers(data.users || []);
     } catch (e) {
       setError(e.message || String(e));
     }
     setBusy(false);
-  }, [headers]);
+  }, []);
 
   useEffect(() => {
-    if (pin) load();
-  }, [pin, load]);
+    loadSession();
+  }, [loadSession]);
 
-  const savePin = () => {
+  useEffect(() => {
+    if (authenticated) loadUsers();
+  }, [authenticated, loadUsers]);
+
+  const setupPasskey = async () => {
+    setBusy(true);
+    setError("");
     try {
-      sessionStorage.setItem(PIN_KEY, pin);
-    } catch {}
-    showToast("PIN сохранён");
-    load();
+      const res = await fetch("/api/admin/register/options", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-admin-pin": pin },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const msg =
+          data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" :
+          data.error === "unauthorized" ? "Неверный PIN" :
+          data.error || res.status;
+        throw new Error(msg);
+      }
+      const response = await startRegistration({ optionsJSON: data });
+      const verify = await fetch("/api/admin/register/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ challengeKey: data.challengeKey, response }),
+      });
+      const out = await verify.json().catch(() => ({}));
+      if (!verify.ok) throw new Error(out.error || verify.status);
+      setAuthenticated(true);
+      setBootstrap(false);
+      showToast("Passkey добавлен");
+      await loadUsers();
+    } catch (e) {
+      setError(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
+  const loginPasskey = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/login/options", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.status);
+      const response = await startAuthentication({ optionsJSON: data });
+      const verify = await fetch("/api/admin/login/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ challengeKey: data.challengeKey, response }),
+      });
+      const out = await verify.json().catch(() => ({}));
+      if (!verify.ok) throw new Error(out.error || verify.status);
+      setAuthenticated(true);
+      showToast("Вход выполнен");
+      await loadUsers();
+    } catch (e) {
+      setError(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
+  const logout = async () => {
+    await fetch("/api/admin/logout", { method: "POST" });
+    setAuthenticated(false);
+    setUsers([]);
+    await loadSession();
   };
 
   const setUser = async (id, status, name) => {
@@ -90,13 +139,13 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/users", {
         method: "POST",
-        headers,
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, status, name }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" : (data.error || res.status));
+      if (!res.ok) throw new Error(data.error || res.status);
       showToast(status === "allowed" ? "Разрешён" : status === "blocked" ? "Заблокирован" : "Обновлено");
-      await load();
+      await loadUsers();
     } catch (e) {
       showToast(e.message || String(e));
     }
@@ -106,14 +155,11 @@ export default function AdminPage() {
   const removeUser = async (id) => {
     setBusy(true);
     try {
-      const res = await fetch("/api/users?id=" + encodeURIComponent(id), {
-        method: "DELETE",
-        headers,
-      });
+      const res = await fetch("/api/users?id=" + encodeURIComponent(id), { method: "DELETE" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" : (data.error || res.status));
+      if (!res.ok) throw new Error(data.error || res.status);
       showToast("Удалён");
-      await load();
+      await loadUsers();
     } catch (e) {
       showToast(e.message || String(e));
     }
@@ -125,11 +171,11 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/users", {
         method: "POST",
-        headers,
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" : (data.error || res.status));
+      if (!res.ok) throw new Error(data.error || res.status);
       showToast("Режим сохранён");
     } catch (e) {
       showToast(e.message || String(e));
@@ -153,114 +199,141 @@ export default function AdminPage() {
     >
       <h1 style={{ margin: "0 0 6px", fontSize: 28, letterSpacing: "-0.02em" }}>Кто пользуется Keeprs</h1>
       <p style={{ margin: "0 0 22px", color: "#8b97a8" }}>
-        Устройства сами появляются в списке при открытии приложения. Можно выдать доступ или заблокировать.
+        Список устройств и доступ к ним. Для входа используйте passkey на вашем устройстве.
       </p>
 
-      <section style={card}>
-        <h2 style={h2}>Админ PIN</h2>
-        <input
-          type="password"
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          placeholder="PIN"
-          style={input}
-        />
-        <p style={hint}>Задайте свой ADMIN_PIN в секретах приложения Cursor. Без него список недоступен.</p>
-        <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-          <button type="button" onClick={savePin} style={btn}>
-            Сохранить PIN
-          </button>
-          <button type="button" onClick={load} style={btnSecondary} disabled={busy}>
-            Обновить список
-          </button>
-        </div>
-        {error ? <p style={{ ...hint, color: "#ff4766" }}>{error}</p> : null}
-      </section>
+      {!authenticated ? (
+        <section style={card}>
+          <h2 style={h2}>{bootstrap ? "Первичная настройка" : "Вход в админку"}</h2>
+          {bootstrap ? (
+            <>
+              <input
+                type="password"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                placeholder="ADMIN_PIN"
+                style={input}
+              />
+              <p style={hint}>Один раз подтвердите ADMIN_PIN и привяжите passkey к вашему устройству.</p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                <button type="button" onClick={setupPasskey} style={btn} disabled={busy || !pin}>
+                  Привязать устройство
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p style={hint}>Войдите через passkey. После входа откроется список пользователей.</p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+                <button type="button" onClick={loginPasskey} style={btn} disabled={busy}>
+                  Войти через passkey
+                </button>
+              </div>
+            </>
+          )}
+          {error ? <p style={{ ...hint, color: "#ff4766" }}>{error}</p> : null}
+        </section>
+      ) : (
+        <>
+          <section style={card}>
+            <h2 style={h2}>Админка</h2>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" onClick={loadUsers} style={btnSecondary} disabled={busy}>
+                Обновить список
+              </button>
+              <button type="button" onClick={logout} style={btnDanger}>
+                Выйти
+              </button>
+            </div>
+            {error ? <p style={{ ...hint, color: "#ff4766" }}>{error}</p> : null}
+          </section>
 
-      <section style={card}>
-        <h2 style={h2}>Режим</h2>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ ...input, maxWidth: 320 }}>
-            <option value="open">Открыто (кроме заблокированных)</option>
-            <option value="allowlist">Только разрешённые</option>
-          </select>
-          <button type="button" onClick={saveMode} style={btn} disabled={busy}>
-            Применить
-          </button>
-        </div>
-      </section>
+          <section style={card}>
+            <h2 style={h2}>Режим</h2>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ ...input, maxWidth: 320 }}>
+                <option value="open">Открыто (кроме заблокированных)</option>
+                <option value="allowlist">Только разрешённые</option>
+              </select>
+              <button type="button" onClick={saveMode} style={btn} disabled={busy}>
+                Применить
+              </button>
+            </div>
+          </section>
 
-      <section style={card}>
-        <h2 style={h2}>Выдать вручную</h2>
-        <div style={{ display: "grid", gap: 10, gridTemplateColumns: "1fr 1fr" }}>
-          <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="ID" style={input} />
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Имя" style={input} />
-        </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-          <button type="button" style={btn} disabled={busy} onClick={() => setUser(newId, "allowed", newName)}>
-            Разрешить
-          </button>
-          <button type="button" style={btnDanger} disabled={busy} onClick={() => setUser(newId, "blocked", newName)}>
-            Заблокировать
-          </button>
-        </div>
-      </section>
+          <section style={card}>
+            <h2 style={h2}>Выдать вручную</h2>
+            <div style={{ display: "grid", gap: 10, gridTemplateColumns: "1fr 1fr" }}>
+              <input value={newId} onChange={(e) => setNewId(e.target.value)} placeholder="ID" style={input} />
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Имя" style={input} />
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button type="button" style={btn} disabled={busy} onClick={() => setUser(newId, "allowed", newName)}>
+                Разрешить
+              </button>
+              <button type="button" style={btnDanger} disabled={busy} onClick={() => setUser(newId, "blocked", newName)}>
+                Заблокировать
+              </button>
+            </div>
+          </section>
 
-      <section style={card}>
-        <h2 style={h2}>Пользователи · {users.length}</h2>
-        {!users.length ? (
-          <p style={hint}>Пока никто не заходил. Как только откроют приложение — появятся здесь.</p>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  {["ID", "Статус", "Активность", "Платформа", ""].map((t) => (
-                    <th key={t} style={th}>
-                      {t}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td style={td}>
-                      <div style={{ fontFamily: "ui-monospace, Menlo, monospace", fontWeight: 700, letterSpacing: "0.06em" }}>
-                        {u.id}
-                      </div>
-                      <div style={{ color: "#8b97a8", fontSize: 12 }}>{u.name || "без имени"}</div>
-                    </td>
-                    <td style={td}>
-                      <span style={pill(u.status)}>{labelStatus(u.status)}</span>
-                    </td>
-                    <td style={td}>
-                      <div>{ago(u.lastSeen)}</div>
-                      <div style={{ color: "#8b97a8", fontSize: 12 }}>
-                        {fmt(u.lastSeen)} · заходов {u.hits}
-                      </div>
-                    </td>
-                    <td style={td}>{u.platform || "—"}</td>
-                    <td style={td}>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button type="button" style={miniBtn} onClick={() => setUser(u.id, "allowed")} disabled={busy}>
-                          Разрешить
-                        </button>
-                        <button type="button" style={miniDanger} onClick={() => setUser(u.id, "blocked")} disabled={busy}>
-                          Блок
-                        </button>
-                        <button type="button" style={miniSecondary} onClick={() => removeUser(u.id)} disabled={busy}>
-                          Удалить
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+          <section style={card}>
+            <h2 style={h2}>Пользователи · {users.length}</h2>
+            {!users.length ? (
+              <p style={hint}>Пока никто не заходил. Как только откроют приложение — появятся здесь.</p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      {["ID", "Статус", "Активность", "Платформа", ""].map((t) => (
+                        <th key={t} style={th}>
+                          {t}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => (
+                      <tr key={u.id}>
+                        <td style={td}>
+                          <div style={{ fontFamily: "ui-monospace, Menlo, monospace", fontWeight: 700, letterSpacing: "0.06em" }}>
+                            {u.id}
+                          </div>
+                          <div style={{ color: "#8b97a8", fontSize: 12 }}>{u.name || "без имени"}</div>
+                        </td>
+                        <td style={td}>
+                          <span style={pill(u.status)}>{labelStatus(u.status)}</span>
+                        </td>
+                        <td style={td}>
+                          <div>{ago(u.lastSeen)}</div>
+                          <div style={{ color: "#8b97a8", fontSize: 12 }}>
+                            {fmt(u.lastSeen)} · заходов {u.hits}
+                          </div>
+                        </td>
+                        <td style={td}>{u.platform || "—"}</td>
+                        <td style={td}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button type="button" style={miniBtn} onClick={() => setUser(u.id, "allowed")} disabled={busy}>
+                              Разрешить
+                            </button>
+                            <button type="button" style={miniDanger} onClick={() => setUser(u.id, "blocked")} disabled={busy}>
+                              Блок
+                            </button>
+                            <button type="button" style={miniSecondary} onClick={() => removeUser(u.id)} disabled={busy}>
+                              Удалить
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
 
       {toast ? (
         <div

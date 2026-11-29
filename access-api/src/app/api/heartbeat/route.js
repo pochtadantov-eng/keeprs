@@ -1,4 +1,12 @@
-import { corsHeaders, deviceAuthorized, json, normId, serverError, sql } from "../../../lib/db";
+import {
+  consumeDeviceBudget,
+  corsHeaders,
+  deviceAuthorized,
+  json,
+  normId,
+  serverError,
+  sql,
+} from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +25,8 @@ export async function POST(request) {
     if (id.length < 4 || id.length > 16) {
       return json(request, { error: "bad_id" }, 400);
     }
+    const budget = await consumeDeviceBudget(request, id, "heartbeat");
+    if (!budget.ok) return json(request, { error: budget.reason }, 429);
     const platform = String(body.platform || "").slice(0, 40);
     const name = String(body.name || "").slice(0, 80);
 

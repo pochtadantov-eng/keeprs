@@ -85,6 +85,38 @@ async function consumeAdminPinAttempt(request, ok) {
   return { ok: true };
 }
 
+export async function consumeDeviceBudget(request, id, action) {
+  const key = `device:${action}:${clientIp(request)}:${id}`;
+  const windowMs = 60 * 1000;
+  const limit = action === "heartbeat" ? 12 : 30;
+  const rows = await sql(
+    "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
+    [key],
+  );
+  const row = rows[0];
+  if (row?.blocked_until && new Date(row.blocked_until).getTime() > Date.now()) {
+    return { ok: false, reason: "rate_limited" };
+  }
+  const freshWindow =
+    !row || Date.now() - new Date(row.window_start).getTime() > windowMs;
+  const hits = freshWindow ? 1 : (row.hits || 0) + 1;
+  const blockedUntil = hits > limit ? new Date(Date.now() + 5 * 60 * 1000) : null;
+  await sql(
+    `insert into rate_limits (key, window_start, hits, blocked_until)
+     values ($1, now(), $2, $3)
+     on conflict (key) do update set
+       window_start = case
+         when rate_limits.window_start < now() - interval '1 minute' then now()
+         else rate_limits.window_start
+       end,
+       hits = $2,
+       blocked_until = $3`,
+    [key, hits, blockedUntil ? blockedUntil.toISOString() : null],
+  );
+  if (blockedUntil) return { ok: false, reason: "rate_limited" };
+  return { ok: true };
+}
+
 /** Admin: PIN only. No identity bypass and no default PIN. */
 export async function adminAuthorized(request) {
   const expected = process.env.ADMIN_PIN?.trim() ?? "";

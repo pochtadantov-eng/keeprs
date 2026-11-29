@@ -1,4 +1,12 @@
-import { corsHeaders, deviceAuthorized, json, normId, serverError, sql } from "../../../lib/db";
+import {
+  consumeDeviceBudget,
+  corsHeaders,
+  deviceAuthorized,
+  json,
+  normId,
+  serverError,
+  sql,
+} from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +24,8 @@ export async function GET(request) {
     if (id.length < 4 || id.length > 16) {
       return json(request, { error: "bad_id" }, 400);
     }
+    const budget = await consumeDeviceBudget(request, id, "check");
+    if (!budget.ok) return json(request, { error: budget.reason }, 429);
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
     const mode = modeRow[0]?.value === "allowlist" ? "allowlist" : "open";
     const rows = await sql(
