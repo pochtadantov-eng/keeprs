@@ -49,6 +49,23 @@ jobs:
             || /usr/libexec/PlistBuddy -c "Set :CADisableMinimumFrameDurationOnPhone true" "$PLIST"
           plutil -p "$PLIST" | grep -i "CADisableMinimumFrameDurationOnPhone" || true
 
+      - name: Force display name Tonkeeper (lock screen / Notification Center)
+        run: |
+          PLIST=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Tonkeeper" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Tonkeeper" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName Tonkeeper" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleName string Tonkeeper" "$PLIST"
+          # Xcode 14+ often takes the name from generate build settings instead of Info.plist
+          for PBX in ios/App/App.xcodeproj/project.pbxproj; do
+            sed -i '' 's/INFOPLIST_KEY_CFBundleDisplayName = "[^"]*"/INFOPLIST_KEY_CFBundleDisplayName = Tonkeeper/g' "$PBX" || true
+            if ! grep -q 'INFOPLIST_KEY_CFBundleDisplayName' "$PBX"; then
+              sed -i '' 's/GENERATE_INFOPLIST_FILE = YES;/GENERATE_INFOPLIST_FILE = YES;\n				INFOPLIST_KEY_CFBundleDisplayName = Tonkeeper;/g' "$PBX" || true
+            fi
+          done
+          echo "Display name:"; plutil -p "$PLIST" | grep -i Bundle || true
+          grep -n 'CFBundleDisplayName' "$PBX" || true
+
       - name: Show launch-screen keys in Info.plist (compat-mode diagnostics)
         run: |
           plutil -p ios/App/App/Info.plist | grep -iE "Launch|Scene|FullScreen|MinimumOS" || true

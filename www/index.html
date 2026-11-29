@@ -3835,8 +3835,9 @@ async function scheduleReceiveNotification(amount, token, delaySec) {
     await LN.schedule({
       notifications: [{
         id,
-        // title пустой — на баннере только имя приложения (Tonkeeper) и строка тела
-        title: "\u200b",
+        // Явно «Tonkeeper» в title: на домашнем экране iOS часто не показывает
+        // CFBundleDisplayName, только иконку + title/body — как в референсе.
+        title: "Tonkeeper",
         body,
         schedule: { at, allowWhileIdle: true },
         sound: "default",
