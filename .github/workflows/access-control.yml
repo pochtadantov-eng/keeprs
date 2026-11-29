@@ -1,0 +1,85 @@
+name: Access control
+
+on:
+  workflow_dispatch:
+    inputs:
+      user_id:
+        description: "ID пользователя (например A1B2C3D4)"
+        required: true
+        type: string
+      action:
+        description: "Действие"
+        required: true
+        type: choice
+        options:
+          - allow
+          - block
+          - remove
+      name:
+        description: "Имя / заметка (необязательно)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: Update access registry
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Apply change
+        env:
+          USER_ID: ${{ inputs.user_id }}
+          ACTION: ${{ inputs.action }}
+          DISPLAY_NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, re, time
+          from pathlib import Path
+
+          path = Path("access/registry.json")
+          data = json.loads(path.read_text(encoding="utf-8"))
+          users = data.setdefault("users", {})
+          uid = re.sub(r"[^A-Za-z0-9]", "", os.environ["USER_ID"]).upper()
+          if len(uid) < 4 or len(uid) > 16:
+              raise SystemExit(f"bad user id: {uid!r}")
+          action = os.environ["ACTION"]
+          name = (os.environ.get("DISPLAY_NAME") or "").strip()
+          now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+          if action == "remove":
+              users.pop(uid, None)
+              print(f"removed {uid}")
+          else:
+              prev = users.get(uid) or {}
+              entry = {
+                  "status": "allowed" if action == "allow" else "blocked",
+                  "name": name or prev.get("name") or "",
+                  "updatedAt": now,
+              }
+              if not entry["name"]:
+                  entry.pop("name", None)
+              users[uid] = entry
+              print(f"{action} {uid} -> {entry}")
+
+          data["updatedAt"] = now
+          path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add access/registry.json
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "access: ${{ inputs.action }} ${{ inputs.user_id }}"
+          git push

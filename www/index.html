@@ -502,7 +502,7 @@ body:not(.t-wallet) .app-header { display: none; }
   border-radius: 999px;
   font-size: 13px;
   box-shadow: 0 6px 24px rgba(0,0,0,.4);
-  z-index: 40;
+  z-index: 270;
   opacity: 0;
   pointer-events: none;
   transition: opacity .2s, transform .2s;
@@ -586,7 +586,7 @@ body:not(.t-wallet) .app-header { display: none; }
 
 /* ===== Page sheets (Send / Receive / NFT / Swap / Stake) ===== */
 .sheet-layer { position: fixed; inset: 0; z-index: 50; pointer-events: none; visibility: hidden; transition: visibility 0s .44s; }
-.sheet-layer.open { pointer-events: auto; visibility: visible; transition: none; }
+.sheet-layer.open { pointer-events: auto; visibility: visible; transition: none; z-index: 260; }
 .sh-scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); opacity: 0; transition: opacity .35s ease; }
 .sheet-layer.open .sh-scrim { opacity: 1; }
 .psheet {
@@ -1048,6 +1048,60 @@ html.cap.kb-on .sf-body .cta-row { padding-bottom: 0; }
 .dev-log .amt-out { color: var(--red); }
 .dev-log .addr { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; opacity: .75; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dev-log .dev-empty { color: var(--fg-faint); font-size: 14px; justify-content: center; display: block; text-align: center; padding: 14px 0; }
+.dev-access-id {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 22px; font-weight: 700; letter-spacing: .12em; text-align: center;
+  padding: 14px; border-radius: 14px; background: var(--surface); margin-bottom: 10px;
+}
+.dev-user-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+  padding: 12px 14px; background: var(--surface); border-radius: 14px; margin-bottom: 8px;
+}
+.dev-user-row .uid { font-family: ui-monospace, Menlo, monospace; font-weight: 700; letter-spacing: .06em; }
+.dev-user-row .meta { font-size: 12px; color: var(--fg-dim); margin-top: 2px; }
+.dev-user-row .st-ok { color: var(--green); font-size: 12px; font-weight: 650; }
+.dev-user-row .st-bad { color: var(--red); font-size: 12px; font-weight: 650; }
+.dev-user-actions { display: flex; gap: 6px; }
+.dev-user-actions button {
+  height: 32px; padding: 0 10px; border: none; border-radius: 10px;
+  background: var(--surface-2); color: #fff; font: inherit; font-size: 12px; font-weight: 600;
+}
+.dev-user-actions button.ok { background: #214040; color: var(--green); }
+.dev-user-actions button.bad { background: #3a1f2a; color: var(--red); }
+
+/* ===== Access gate ===== */
+.access-gate {
+  position: fixed; inset: 0; z-index: 200; display: none;
+  background:
+    radial-gradient(900px 500px at 50% -10%, #1b2d48 0%, transparent 60%),
+    var(--bg);
+  color: var(--fg); padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(28px + env(safe-area-inset-bottom, 0px));
+  flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+.access-gate.show { display: flex; }
+.access-gate .ag-mark {
+  width: 64px; height: 64px; border-radius: 18px; margin-bottom: 18px;
+  background: linear-gradient(160deg, #3C95FA, #1d5fb8);
+  display: grid; place-items: center;
+  box-shadow: 0 12px 40px rgba(60,149,250,.28);
+}
+.access-gate .ag-mark svg { width: 34px; height: 34px; }
+.access-gate h1 { margin: 0 0 8px; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+.access-gate .ag-sub { margin: 0 0 22px; max-width: 320px; color: var(--fg-dim); font-size: 15px; line-height: 1.45; }
+.access-gate .ag-id {
+  width: min(100%, 320px); padding: 18px 16px; border-radius: 18px; background: var(--surface);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 28px; font-weight: 750; letter-spacing: .18em; margin-bottom: 14px;
+}
+.access-gate .ag-actions { display: flex; gap: 10px; width: min(100%, 320px); }
+.access-gate .ag-actions button {
+  flex: 1; height: 48px; border: none; border-radius: 14px;
+  background: var(--surface-2); color: #fff; font: inherit; font-size: 15px; font-weight: 600;
+}
+.access-gate .ag-actions button.primary { background: var(--accent); }
+.access-gate .ag-status { margin-top: 16px; font-size: 13px; color: var(--fg-faint); min-height: 18px; }
+.access-gate.blocked .ag-mark { background: linear-gradient(160deg, #ff4766, #8f1d35); }
+.access-gate.blocked .ag-id { opacity: .7; }
 
 /* ===== Receive address / wallets / settings / battery / manage / scan ===== */
 .recv-box { display: flex; flex-direction: column; align-items: center; padding: 8px 20px 24px; text-align: center; }
@@ -1195,6 +1249,7 @@ body.swiping .app-header, body.swiping .panel.active, body.swiping .tabbar { wil
 .swap-rate { margin: 12px 0 0; text-align: center; color: var(--fg-dim); font-size: 16px; line-height: 24px; font-weight: 450; }
 .swap-btn svg { transition: transform .3s ease; }
 .swap-btn.flipped svg { transform: rotate(180deg); }
+html.access-locked body > :not(.access-gate):not(.sheet-layer):not(.toast) { pointer-events: none; }
 html:not(.cap) .psheet { bottom: var(--kb, 0px); }
 
 .htx.two .r .am { }
@@ -1373,6 +1428,21 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
 </style>
 </head>
 <body class="t-wallet">
+
+<div class="access-gate" id="access-gate" aria-live="polite">
+  <div class="ag-mark" aria-hidden="true">
+    <svg viewBox="0 0 64 64" fill="none"><path d="M18 12h28a6 6 0 0 1 6 6v10.5a20 20 0 0 1-20 20h0a20 20 0 0 1-20-20V18a6 6 0 0 1 6-6z" stroke="#fff" stroke-width="4"/><path d="M32 28v8" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="24" r="2.5" fill="#fff"/></svg>
+  </div>
+  <h1 id="ag-title">Ожидание доступа</h1>
+  <p class="ag-sub" id="ag-sub">Отправьте этот ID владельцу, чтобы он выдал доступ к приложению.</p>
+  <div class="ag-id" id="ag-id">————</div>
+  <div class="ag-actions">
+    <button type="button" class="primary" id="ag-copy">Скопировать ID</button>
+    <button type="button" id="ag-refresh">Проверить</button>
+  </div>
+  <div class="ag-status" id="ag-status"></div>
+</div>
+
 
 <div class="app-header" id="app-header">
   <header class="topbar">
@@ -1821,6 +1891,32 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
     </div>
     <div class="sh-body sh-scroll">
       <div class="dev-sect">
+        <div class="dev-ttl">Доступ</div>
+        <p class="dev-hint">ID этого устройства. Владелец выдаёт/блокирует доступ в admin.html или через Actions → Access control.</p>
+        <div class="dev-access-id" id="dev-access-id">—</div>
+        <div class="dev-btn-row" style="margin-bottom:10px">
+          <button class="btn-big secondary" id="dev-access-copy" type="button">Скопировать ID</button>
+          <button class="btn-big primary" id="dev-access-check" type="button">Проверить</button>
+        </div>
+        <div class="dev-live" id="dev-access-status">—</div>
+        <label class="dev-field">
+          <input id="dev-access-token" type="password" placeholder="GitHub token для управления" autocomplete="off" spellcheck="false" aria-label="GitHub token" />
+        </label>
+        <p class="dev-hint">Токен нужен только владельцу, чтобы разрешать и блокировать с телефона. Хранится локально.</p>
+        <div class="dev-btn-row" style="margin-bottom:10px">
+          <button class="btn-big secondary" id="dev-access-save-token" type="button">Сохранить токен</button>
+          <button class="btn-big primary" id="dev-access-allow-me" type="button">Разрешить себе</button>
+        </div>
+        <label class="dev-field">
+          <input id="dev-access-add-id" type="text" placeholder="ID другого пользователя" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="ID" />
+        </label>
+        <div class="dev-btn-row" style="margin-bottom:10px">
+          <button class="btn-big primary" id="dev-access-allow" type="button">Разрешить</button>
+          <button class="btn-big secondary" id="dev-access-block" type="button">Блок</button>
+        </div>
+        <div id="dev-access-list"></div>
+      </div>
+      <div class="dev-sect">
         <div class="dev-ttl">Балансы</div>
         <label class="dev-row">
           <span class="tk24 gram"><svg class="gem" viewBox="0 0 30 20" aria-hidden="true"><path d="M8 2h14l6.5 5.6L15 18.2 1.5 7.6z" fill="#fff" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M15 5.4l1.5 3.3 3.3 1.5-3.3 1.5L15 15l-1.5-3.3-3.3-1.5 3.3-1.5z" fill="#30A1F5"/></svg></span>
@@ -1907,6 +2003,249 @@ function haptic(kind) {
   if (!H) return;
   try { H.impact({ style: HAPTIC[kind] || "LIGHT" }); } catch (_) {}
 }
+
+// ===== Access control (device ID + remote allow/block) =====
+const ACCESS_REPO = "pochtadantov-eng/keeprs";
+const ACCESS_PATH = "access/registry.json";
+const ACCESS_BRANCH = "main";
+const ACCESS_RAW = `https://raw.githubusercontent.com/${ACCESS_REPO}/${ACCESS_BRANCH}/${ACCESS_PATH}`;
+const ACCESS_LS_ID = "keeprs-user-id";
+const ACCESS_LS_TOKEN = "keeprs-access-gh-token";
+const ACCESS_LS_CACHE = "keeprs-access-cache";
+
+function accessNormId(v) {
+  return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
+function accessMakeId() {
+  const bytes = new Uint8Array(4);
+  (crypto.getRandomValues || (a => { for (let i = 0; i < a.length; i++) a[i] = Math.random() * 256 | 0; }))(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+function accessGetId() {
+  let id = "";
+  try { id = accessNormId(localStorage.getItem(ACCESS_LS_ID)); } catch (_) {}
+  if (id.length >= 6) return id;
+  id = accessMakeId();
+  try { localStorage.setItem(ACCESS_LS_ID, id); } catch (_) {}
+  return id;
+}
+const ACCESS_USER_ID = accessGetId();
+
+const Access = {
+  id: ACCESS_USER_ID,
+  status: "checking", // checking | pending | allowed | blocked | offline
+  registry: null,
+  sha: null,
+  timer: null,
+  busy: false,
+};
+
+function accessToken() {
+  try { return (localStorage.getItem(ACCESS_LS_TOKEN) || "").trim(); } catch (_) { return ""; }
+}
+function accessSetToken(t) {
+  try {
+    if (t) localStorage.setItem(ACCESS_LS_TOKEN, t);
+    else localStorage.removeItem(ACCESS_LS_TOKEN);
+  } catch (_) {}
+}
+function accessReadCache() {
+  try { return JSON.parse(localStorage.getItem(ACCESS_LS_CACHE) || "null"); } catch (_) { return null; }
+}
+function accessWriteCache(status, registry) {
+  try {
+    localStorage.setItem(ACCESS_LS_CACHE, JSON.stringify({
+      status, at: Date.now(), id: Access.id,
+      mode: registry && registry.mode, updatedAt: registry && registry.updatedAt,
+    }));
+  } catch (_) {}
+}
+function accessResolveStatus(registry) {
+  if (!registry) return "pending";
+  const u = (registry.users || {})[Access.id];
+  if (u && u.status === "blocked") return "blocked";
+  if (u && u.status === "allowed") return "allowed";
+  if (registry.mode === "open") return "allowed";
+  return "pending";
+}
+async function accessFetchRegistry() {
+  const tok = accessToken();
+  if (tok) {
+    const res = await fetch(`https://api.github.com/repos/${ACCESS_REPO}/contents/${ACCESS_PATH}?ref=${ACCESS_BRANCH}`, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: "Bearer " + tok,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("GitHub " + res.status);
+    const data = await res.json();
+    Access.sha = data.sha;
+    const text = decodeURIComponent(escape(atob(String(data.content || "").replace(/\n/g, ""))));
+    return JSON.parse(text);
+  }
+  Access.sha = null;
+  const res = await fetch(ACCESS_RAW + "?t=" + Date.now(), { cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+async function accessSaveRegistry(message) {
+  const tok = accessToken();
+  if (!tok) throw new Error("Нужен GitHub token");
+  if (!Access.sha) {
+    await accessFetchRegistry();
+    if (!Access.sha) throw new Error("Не удалось получить sha");
+  }
+  Access.registry.updatedAt = new Date().toISOString();
+  const body = JSON.stringify(Access.registry, null, 2) + "\n";
+  const content = btoa(unescape(encodeURIComponent(body)));
+  const res = await fetch(`https://api.github.com/repos/${ACCESS_REPO}/contents/${ACCESS_PATH}`, {
+    method: "PUT",
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: "Bearer " + tok,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ message, content, sha: Access.sha, branch: ACCESS_BRANCH }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || ("GitHub " + res.status));
+  }
+  const data = await res.json();
+  Access.sha = data.content && data.content.sha;
+}
+async function accessSetUser(id, status, name) {
+  const uid = accessNormId(id);
+  if (uid.length < 4) throw new Error("Короткий ID");
+  if (!Access.registry) Access.registry = await accessFetchRegistry();
+  Access.registry.users = Access.registry.users || {};
+  const prev = Access.registry.users[uid] || {};
+  const entry = { status, updatedAt: new Date().toISOString() };
+  const nm = (name != null ? String(name) : prev.name || "").trim();
+  if (nm) entry.name = nm;
+  Access.registry.users[uid] = entry;
+  await accessSaveRegistry(`access: ${status === "allowed" ? "allow" : "block"} ${uid}`);
+}
+function accessApplyGate() {
+  const gate = $("#access-gate");
+  if (!gate) return;
+  const title = $("#ag-title"), sub = $("#ag-sub"), statusEl = $("#ag-status");
+  $("#ag-id").textContent = Access.id;
+  gate.classList.toggle("blocked", Access.status === "blocked");
+  if (Access.status === "allowed") {
+    gate.classList.remove("show");
+    document.documentElement.classList.remove("access-locked");
+    return;
+  }
+  gate.classList.add("show");
+  document.documentElement.classList.add("access-locked");
+  if (Access.status === "blocked") {
+    title.textContent = "Доступ заблокирован";
+    sub.textContent = "Владелец отключил это устройство. ID ниже — на случай обращения.";
+    statusEl.textContent = "Статус: блок";
+  } else if (Access.status === "offline") {
+    title.textContent = "Нет сети";
+    sub.textContent = "Не удалось проверить доступ. Проверьте интернет и нажмите «Проверить».";
+    statusEl.textContent = "Офлайн";
+  } else if (Access.status === "checking") {
+    title.textContent = "Проверка доступа";
+    sub.textContent = "Сверяем ID с реестром…";
+    statusEl.textContent = "Проверка…";
+  } else {
+    title.textContent = "Ожидание доступа";
+    sub.textContent = "Отправьте этот ID владельцу, чтобы он выдал доступ к приложению.";
+    statusEl.textContent = "Статус: ожидание";
+  }
+}
+function accessRenderDev() {
+  const idEl = $("#dev-access-id");
+  if (!idEl) return;
+  idEl.textContent = Access.id;
+  const st = $("#dev-access-status");
+  const map = { allowed: "Разрешён", blocked: "Заблокирован", pending: "Ожидание", offline: "Офлайн", checking: "Проверка…" };
+  st.textContent = "Статус: " + (map[Access.status] || Access.status) + (Access.registry && Access.registry.mode ? " · режим " + Access.registry.mode : "");
+  const tokInp = $("#dev-access-token");
+  if (tokInp && !tokInp.value) tokInp.placeholder = accessToken() ? "токен сохранён" : "GitHub token для управления";
+  const list = $("#dev-access-list");
+  if (!list) return;
+  const users = (Access.registry && Access.registry.users) || {};
+  const ids = Object.keys(users).sort();
+  if (!ids.length) { list.innerHTML = '<p class="dev-hint">Список пуст или ещё не загружен.</p>'; return; }
+  list.innerHTML = ids.map(id => {
+    const u = users[id];
+    const ok = u.status === "allowed";
+    return `<div class="dev-user-row" data-id="${id}">
+      <div><div class="uid">${id}${id === Access.id ? " · вы" : ""}</div>
+      <div class="meta">${u.name ? String(u.name).replace(/[<>&]/g, "") : "без имени"} · <span class="${ok ? "st-ok" : "st-bad"}">${ok ? "разрешён" : "блок"}</span></div></div>
+      <div class="dev-user-actions">
+        <button type="button" class="ok" data-act="allow">✓</button>
+        <button type="button" class="bad" data-act="block">✕</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+async function accessCheck(opts) {
+  if (Access.busy) return Access.status;
+  Access.busy = true;
+  const silent = opts && opts.silent;
+  if (!silent && Access.status !== "allowed") {
+    Access.status = "checking";
+    accessApplyGate();
+  }
+  try {
+    const reg = await accessFetchRegistry();
+    Access.registry = reg;
+    Access.status = accessResolveStatus(reg);
+    accessWriteCache(Access.status, reg);
+  } catch (e) {
+    const cache = accessReadCache();
+    if (cache && cache.id === Access.id && cache.status === "allowed" && Date.now() - (cache.at || 0) < 36e5 * 24) {
+      Access.status = "allowed";
+    } else if (cache && cache.id === Access.id && cache.status === "blocked") {
+      Access.status = "blocked";
+    } else if (Access.status === "allowed") {
+      /* keep */
+    } else {
+      Access.status = "offline";
+    }
+    if (!silent) {
+      const msg = e && e.message ? e.message : "ошибка сети";
+      const s = $("#ag-status"); if (s) s.textContent = msg;
+    }
+  }
+  Access.busy = false;
+  accessApplyGate();
+  accessRenderDev();
+  accessSchedule();
+  return Access.status;
+}
+function accessSchedule() {
+  clearTimeout(Access.timer);
+  const ms = Access.status === "allowed" ? 60000 : 12000;
+  Access.timer = setTimeout(() => accessCheck({ silent: true }), ms);
+}
+async function accessCopyId() {
+  const text = Access.id;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    }
+    toast("ID скопирован");
+  } catch (_) { toast(text); }
+}
+
+$("#ag-id").textContent = Access.id;
+$("#ag-copy").addEventListener("click", accessCopyId);
+$("#ag-refresh").addEventListener("click", () => accessCheck());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") accessCheck({ silent: true });
+});
+accessCheck();
 
 // Tab switching (быстрое затухание, как в оригинале)
 let bannersReady = false;
@@ -3736,6 +4075,7 @@ function fillDevInputs() {
   syncDevPasteBtns();
   renderDevLog();
   if (typeof renderNtfChain === "function") renderNtfChain();
+  if (typeof accessRenderDev === "function") accessRenderDev();
 }
 function syncDevPasteBtns() {
   const a = $("#dev-tx-addr"), c = $("#dev-tx-cm");
@@ -3763,6 +4103,59 @@ function renderDevLog() {
   }).join("");
 }
 function openDevSheet() { fillDevInputs(); openPageSheet("sh-dev"); }
+
+(() => {
+  const mark = document.querySelector("#access-gate .ag-mark");
+  if (!mark) return;
+  let t = null, fired = false;
+  const start = () => { fired = false; t = setTimeout(() => { fired = true; haptic("longpress"); openDevSheet(); }, 650); };
+  const cancel = () => { clearTimeout(t); t = null; };
+  mark.addEventListener("pointerdown", start);
+  ["pointerup", "pointercancel", "pointerleave", "pointerout"].forEach(ev => mark.addEventListener(ev, cancel));
+  mark.addEventListener("click", e => { if (fired) e.preventDefault(); });
+})();
+
+$("#dev-access-copy").addEventListener("click", accessCopyId);
+$("#dev-access-check").addEventListener("click", async () => {
+  await accessCheck();
+  toast(Access.status === "allowed" ? "Доступ есть" : Access.status === "blocked" ? "Заблокирован" : Access.status === "offline" ? "Нет сети" : "Ожидание доступа");
+});
+$("#dev-access-save-token").addEventListener("click", () => {
+  const t = ($("#dev-access-token").value || "").trim();
+  if (!t) { toast("Вставьте токен"); return; }
+  accessSetToken(t);
+  $("#dev-access-token").value = "";
+  toast("Токен сохранён");
+  accessCheck();
+});
+async function devAccessMutate(id, status) {
+  try {
+    await accessSetUser(id, status);
+    Access.status = accessResolveStatus(Access.registry);
+    accessWriteCache(Access.status, Access.registry);
+    accessApplyGate();
+    accessRenderDev();
+    toast(status === "allowed" ? "Разрешён " + accessNormId(id) : "Блок " + accessNormId(id));
+  } catch (e) { toast(e && e.message ? e.message : "Не удалось сохранить"); }
+}
+$("#dev-access-allow-me").addEventListener("click", () => devAccessMutate(Access.id, "allowed"));
+$("#dev-access-allow").addEventListener("click", () => {
+  const id = $("#dev-access-add-id").value;
+  if (!accessNormId(id)) { toast("Введите ID"); return; }
+  devAccessMutate(id, "allowed");
+});
+$("#dev-access-block").addEventListener("click", () => {
+  const id = $("#dev-access-add-id").value;
+  if (!accessNormId(id)) { toast("Введите ID"); return; }
+  devAccessMutate(id, "blocked");
+});
+$("#dev-access-list").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const row = btn.closest("[data-id]");
+  if (!row) return;
+  devAccessMutate(row.dataset.id, btn.dataset.act === "allow" ? "allowed" : "blocked");
+});
 
 $("#dev-apply-bal").addEventListener("click", () => {
   const g = parseNum($("#dev-bal-gram").value);
