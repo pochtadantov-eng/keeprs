@@ -1,7 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
-import { getIdentity } from "../../cursor/identity.js";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 let pool;
@@ -45,13 +44,49 @@ function timingSafeEqualStr(a, b) {
   return out === 0;
 }
 
-/** Admin: real Cursor signed-in viewer (not the local simulated one) OR ADMIN_PIN. No default PIN. */
-export async function adminAuthorized(request) {
-  const identity = await getIdentity(request);
-  if (identity.verified && !identity.simulated) {
-    return { ok: true, via: "identity", identity };
+function clientIp(request) {
+  const fwd = request.headers.get("x-forwarded-for") || "";
+  const first = fwd.split(",")[0].trim();
+  return first || "unknown";
+}
+
+async function consumeAdminPinAttempt(request, ok) {
+  const key = "admin-pin:" + clientIp(request);
+  const now = new Date();
+  const rows = await sql(
+    "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
+    [key],
+  );
+  const row = rows[0];
+  if (row?.blocked_until && new Date(row.blocked_until).getTime() > Date.now()) {
+    return { ok: false, reason: "rate_limited" };
   }
 
+  const windowMs = 15 * 60 * 1000;
+  const freshWindow =
+    !row || Date.now() - new Date(row.window_start).getTime() > windowMs;
+  const hits = ok ? 0 : (freshWindow ? 1 : (row.hits || 0) + 1);
+  const blockedUntil = !ok && hits >= 8 ? new Date(Date.now() + windowMs) : null;
+
+  await sql(
+    `insert into rate_limits (key, window_start, hits, blocked_until)
+     values ($1, now(), $2, $3)
+     on conflict (key) do update set
+       window_start = case
+         when rate_limits.window_start < now() - interval '15 minutes' then now()
+         else rate_limits.window_start
+       end,
+       hits = $2,
+       blocked_until = $3`,
+    [key, hits, blockedUntil ? blockedUntil.toISOString() : null],
+  );
+
+  if (blockedUntil) return { ok: false, reason: "rate_limited" };
+  return { ok: true };
+}
+
+/** Admin: PIN only. No identity bypass and no default PIN. */
+export async function adminAuthorized(request) {
   const expected = process.env.ADMIN_PIN?.trim() ?? "";
   if (!expected) return { ok: false, reason: "admin_pin_unset" };
 
@@ -59,9 +94,10 @@ export async function adminAuthorized(request) {
     request.headers.get("x-admin-pin") ||
     request.headers.get("x-admin-token") ||
     "";
-  if (!got || !timingSafeEqualStr(got.trim(), expected)) {
-    return { ok: false, reason: "unauthorized" };
-  }
+  const pinOk = !!got && timingSafeEqualStr(got.trim(), expected);
+  const rate = await consumeAdminPinAttempt(request, pinOk);
+  if (!rate.ok) return rate;
+  if (!pinOk) return { ok: false, reason: "unauthorized" };
   return { ok: true, via: "pin" };
 }
 
@@ -111,4 +147,8 @@ export function json(request, body, status = 200) {
     status,
     headers: { ...corsHeaders(request), "content-type": "application/json" },
   });
+}
+
+export function serverError(request) {
+  return json(request, { error: "server" }, 500);
 }

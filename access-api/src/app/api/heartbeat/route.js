@@ -1,4 +1,4 @@
-import { corsHeaders, deviceAuthorized, json, normId, sql } from "../../../lib/db";
+import { corsHeaders, deviceAuthorized, json, normId, serverError, sql } from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -62,7 +62,7 @@ export async function POST(request) {
         hits: user.hits,
       },
     });
-  } catch (error) {
-    return json(request, { error: "server", message: error?.message || String(error) }, 500);
+  } catch {
+    return serverError(request);
   }
 }

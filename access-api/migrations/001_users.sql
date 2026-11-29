@@ -13,5 +13,12 @@ create table if not exists settings (
   value text not null
 );
 
+create table if not exists rate_limits (
+  key text primary key,
+  window_start timestamptz not null default now(),
+  hits integer not null default 0,
+  blocked_until timestamptz
+);
+
 insert into settings (key, value) values ('mode', 'open')
 on conflict (key) do nothing;

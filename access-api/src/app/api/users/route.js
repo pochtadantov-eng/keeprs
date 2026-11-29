@@ -1,4 +1,4 @@
-import { adminAuthorized, corsHeaders, json, normId, sql } from "../../../lib/db";
+import { adminAuthorized, corsHeaders, json, normId, serverError, sql } from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +9,8 @@ export async function OPTIONS(request) {
 export async function GET(request) {
   const auth = await adminAuthorized(request);
   if (!auth.ok) {
-    return json(request, { error: auth.reason }, auth.reason === "admin_pin_unset" ? 503 : 401);
+    const status = auth.reason === "admin_pin_unset" ? 503 : auth.reason === "rate_limited" ? 429 : 401;
+    return json(request, { error: auth.reason }, status);
   }
   try {
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
@@ -32,15 +33,16 @@ export async function GET(request) {
         hits: u.hits,
       })),
     });
-  } catch (error) {
-    return json(request, { error: "server", message: error?.message || String(error) }, 500);
+  } catch {
+    return serverError(request);
   }
 }
 
 export async function POST(request) {
   const auth = await adminAuthorized(request);
   if (!auth.ok) {
-    return json(request, { error: auth.reason }, auth.reason === "admin_pin_unset" ? 503 : 401);
+    const status = auth.reason === "admin_pin_unset" ? 503 : auth.reason === "rate_limited" ? 429 : 401;
+    return json(request, { error: auth.reason }, status);
   }
   try {
     const body = await request.json().catch(() => ({}));
@@ -71,15 +73,16 @@ export async function POST(request) {
       [id, status, name],
     );
     return json(request, { ok: true, id, status });
-  } catch (error) {
-    return json(request, { error: "server", message: error?.message || String(error) }, 500);
+  } catch {
+    return serverError(request);
   }
 }
 
 export async function DELETE(request) {
   const auth = await adminAuthorized(request);
   if (!auth.ok) {
-    return json(request, { error: auth.reason }, auth.reason === "admin_pin_unset" ? 503 : 401);
+    const status = auth.reason === "admin_pin_unset" ? 503 : auth.reason === "rate_limited" ? 429 : 401;
+    return json(request, { error: auth.reason }, status);
   }
   try {
     const id = normId(
@@ -91,7 +94,7 @@ export async function DELETE(request) {
     }
     await sql("delete from users where id = $1", [id]);
     return json(request, { ok: true, id });
-  } catch (error) {
-    return json(request, { error: "server", message: error?.message || String(error) }, 500);
+  } catch {
+    return serverError(request);
   }
 }

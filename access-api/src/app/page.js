@@ -34,7 +34,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     try {
-      setPin(localStorage.getItem(PIN_KEY) || "");
+      setPin(sessionStorage.getItem(PIN_KEY) || "");
     } catch {}
   }, []);
 
@@ -58,7 +58,13 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/users", { headers, cache: "no-store" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error === "unauthorized" ? "Неверный PIN" : data.message || data.error || res.status);
+      if (!res.ok) {
+        const msg =
+          data.error === "unauthorized" ? "Неверный PIN" :
+          data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" :
+          data.error || res.status;
+        throw new Error(msg);
+      }
       setMode(data.mode || "open");
       setUsers(data.users || []);
     } catch (e) {
@@ -73,7 +79,7 @@ export default function AdminPage() {
 
   const savePin = () => {
     try {
-      localStorage.setItem(PIN_KEY, pin);
+      sessionStorage.setItem(PIN_KEY, pin);
     } catch {}
     showToast("PIN сохранён");
     load();
@@ -88,7 +94,7 @@ export default function AdminPage() {
         body: JSON.stringify({ id, status, name }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || data.error || res.status);
+      if (!res.ok) throw new Error(data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" : (data.error || res.status));
       showToast(status === "allowed" ? "Разрешён" : status === "blocked" ? "Заблокирован" : "Обновлено");
       await load();
     } catch (e) {
@@ -105,7 +111,7 @@ export default function AdminPage() {
         headers,
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || data.error || res.status);
+      if (!res.ok) throw new Error(data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" : (data.error || res.status));
       showToast("Удалён");
       await load();
     } catch (e) {
@@ -123,7 +129,7 @@ export default function AdminPage() {
         body: JSON.stringify({ mode }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || data.error || res.status);
+      if (!res.ok) throw new Error(data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" : (data.error || res.status));
       showToast("Режим сохранён");
     } catch (e) {
       showToast(e.message || String(e));
