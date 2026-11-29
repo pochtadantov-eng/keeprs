@@ -159,7 +159,7 @@ export default function AdminPage() {
           placeholder="PIN"
           style={input}
         />
-        <p style={hint}>По умолчанию локально: <code>keeprs</code>. На проде задайте секрет ADMIN_PIN.</p>
+        <p style={hint}>Задайте свой ADMIN_PIN в секретах приложения Cursor. Без него список недоступен.</p>
         <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
           <button type="button" onClick={savePin} style={btn}>
             Сохранить PIN

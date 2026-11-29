@@ -1900,7 +1900,7 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
         </div>
         <div class="dev-live" id="dev-access-status">—</div>
         <label class="dev-field">
-          <input id="dev-access-pin" type="password" placeholder="Админ PIN (по умолчанию keeprs)" autocomplete="off" spellcheck="false" aria-label="Admin PIN" />
+          <input id="dev-access-pin" type="password" placeholder="Админ PIN (из секретов Cursor)" autocomplete="off" spellcheck="false" aria-label="Admin PIN" />
         </label>
         <label class="dev-field">
           <input id="dev-access-token" type="password" placeholder="GitHub token (запасной)" autocomplete="off" spellcheck="false" aria-label="GitHub token" />
@@ -2043,6 +2043,7 @@ const Access = {
   registry: null,
   users: [],
   apiBase: "",
+  deviceSecret: "",
   sha: null,
   timer: null,
   busy: false,
@@ -2058,7 +2059,7 @@ function accessSetToken(t) {
   } catch (_) {}
 }
 function accessAdminPin() {
-  try { return (localStorage.getItem(ACCESS_LS_PIN) || "").trim() || "keeprs"; } catch (_) { return "keeprs"; }
+  try { return (localStorage.getItem(ACCESS_LS_PIN) || "").trim(); } catch (_) { return ""; }
 }
 function accessSetAdminPin(p) {
   try { localStorage.setItem(ACCESS_LS_PIN, (p || "").trim()); } catch (_) {}
@@ -2094,6 +2095,7 @@ async function accessLoadConfig() {
     if (!res.ok) return;
     const cfg = await res.json();
     Access.apiBase = String(cfg.apiBase || "").replace(/\/$/, "");
+    Access.deviceSecret = String(cfg.deviceSecret || "").trim();
   } catch (_) {}
 }
 async function accessFetchRegistry() {
@@ -2148,12 +2150,14 @@ async function accessSaveRegistry(message) {
 async function accessApi(path, opts) {
   if (!Access.apiBase) throw new Error("API не настроен");
   const headers = Object.assign({ "content-type": "application/json" }, (opts && opts.headers) || {});
+  if (Access.deviceSecret && !headers["x-device-secret"]) headers["x-device-secret"] = Access.deviceSecret;
   const res = await fetch(Access.apiBase + path, Object.assign({}, opts, { headers, cache: "no-store" }));
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || data.error || ("API " + res.status));
   return data;
 }
 async function accessHeartbeat() {
+  if (!Access.deviceSecret) throw new Error("Нет deviceSecret в config");
   const data = await accessApi("/api/heartbeat", {
     method: "POST",
     body: JSON.stringify({ id: Access.id, platform: accessPlatform() }),

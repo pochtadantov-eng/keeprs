@@ -73,7 +73,7 @@
     <div class="row two">
       <div>
         <label for="pin">Админ PIN</label>
-        <input id="pin" type="password" autocomplete="off" spellcheck="false" placeholder="keeprs">
+        <input id="pin" type="password" autocomplete="off" spellcheck="false" placeholder="ADMIN_PIN из секретов">
       </div>
       <div>
         <label for="token">GitHub token (запасной)</label>
@@ -146,7 +146,8 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove("show"), 2400);
 }
 function normId(v) { return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase(); }
-function pin() { return ($("#pin").value || localStorage.getItem(LS_PIN) || "keeprs").trim(); }
+function pin() { return ($("#pin").value || localStorage.getItem(LS_PIN) || "").trim(); }
+let deviceSecret = "";
 function token() { return ($("#token").value || localStorage.getItem(LS_TOKEN) || "").trim(); }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -175,6 +176,7 @@ async function loadConfig() {
     if (res.ok) {
       const cfg = await res.json();
       apiBase = String(cfg.apiBase || "").replace(/\/$/, "");
+      deviceSecret = String(cfg.deviceSecret || "").trim();
     }
   } catch (_) {}
   $("#source-hint").textContent = apiBase
@@ -182,9 +184,16 @@ async function loadConfig() {
     : "API ещё не подключён — используется GitHub-реестр. После публикации access-api список станет живым.";
 }
 
+function apiHeaders(extra) {
+  const h = Object.assign({ "content-type": "application/json", "x-admin-pin": pin() }, extra || {});
+  if (deviceSecret) h["x-device-secret"] = deviceSecret;
+  return h;
+}
+
 async function loadFromApi() {
+  if (!pin()) throw new Error("Введите ADMIN_PIN");
   const res = await fetch(apiBase + "/api/users", {
-    headers: { "x-admin-pin": pin() },
+    headers: apiHeaders(),
     cache: "no-store",
   });
   const data = await res.json();
@@ -254,10 +263,11 @@ function renderList() {
 async function setUser(id, status, name) {
   const uid = normId(id);
   if (uid.length < 4) throw new Error("Слишком короткий ID");
-  if (apiBase) {
+    if (apiBase) {
+    if (!pin()) throw new Error("Введите ADMIN_PIN");
     const res = await fetch(apiBase + "/api/users", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-admin-pin": pin() },
+      headers: apiHeaders(),
       body: JSON.stringify({ id: uid, status, name: name || "" }),
     });
     const data = await res.json();
@@ -285,9 +295,10 @@ async function setUser(id, status, name) {
 async function removeUser(id) {
   const uid = normId(id);
   if (apiBase) {
+    if (!pin()) throw new Error("Введите ADMIN_PIN");
     const res = await fetch(apiBase + "/api/users?id=" + encodeURIComponent(uid), {
       method: "DELETE",
-      headers: { "x-admin-pin": pin() },
+      headers: apiHeaders(),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || data.error || res.status);
@@ -337,9 +348,10 @@ $("#save-mode").onclick = async () => {
   try {
     const mode = $("#mode").value === "allowlist" ? "allowlist" : "open";
     if (apiBase) {
+      if (!pin()) throw new Error("Введите ADMIN_PIN");
       const res = await fetch(apiBase + "/api/users", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-admin-pin": pin() },
+        headers: apiHeaders(),
         body: JSON.stringify({ mode }),
       });
       const data = await res.json();

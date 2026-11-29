@@ -1,4 +1,4 @@
-import { corsHeaders, normId, sql } from "../../../lib/db";
+import { corsHeaders, deviceAuthorized, json, normId, sql } from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -7,12 +7,15 @@ export async function OPTIONS(request) {
 }
 
 export async function POST(request) {
-  const headers = { ...corsHeaders(request), "content-type": "application/json" };
+  const auth = deviceAuthorized(request);
+  if (!auth.ok) {
+    return json(request, { error: auth.reason }, auth.reason === "device_secret_unset" ? 503 : 401);
+  }
   try {
     const body = await request.json().catch(() => ({}));
     const id = normId(body.id);
     if (id.length < 4 || id.length > 16) {
-      return Response.json({ error: "bad_id" }, { status: 400, headers });
+      return json(request, { error: "bad_id" }, 400);
     }
     const platform = String(body.platform || "").slice(0, 40);
     const name = String(body.name || "").slice(0, 80);
@@ -44,28 +47,22 @@ export async function POST(request) {
     else if (user?.status === "allowed") status = "allowed";
     else if (mode === "open") status = "allowed";
 
-    return Response.json(
-      {
-        ok: true,
-        id,
-        status,
-        mode,
-        user: {
-          id: user.id,
-          status: user.status,
-          name: user.name,
-          platform: user.platform,
-          firstSeen: user.first_seen,
-          lastSeen: user.last_seen,
-          hits: user.hits,
-        },
+    return json(request, {
+      ok: true,
+      id,
+      status,
+      mode,
+      user: {
+        id: user.id,
+        status: user.status,
+        name: user.name,
+        platform: user.platform,
+        firstSeen: user.first_seen,
+        lastSeen: user.last_seen,
+        hits: user.hits,
       },
-      { headers },
-    );
+    });
   } catch (error) {
-    return Response.json(
-      { error: "server", message: error?.message || String(error) },
-      { status: 500, headers },
-    );
+    return json(request, { error: "server", message: error?.message || String(error) }, 500);
   }
 }

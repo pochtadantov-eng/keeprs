@@ -93,7 +93,8 @@ npx cap open ios
 **Выдача / блок**
 1. В списке нажать «Разрешить» / «Блок»
 2. Или Actions → **Access control**
-3. PIN по умолчанию: `keeprs` (на проде задайте секрет `ADMIN_PIN`)
+3. Секреты Cursor: `ADMIN_PIN` (ваш пароль админки) и `DEVICE_SECRET`
+   (тот же, что `deviceSecret` в `access/config.json`)
 
 URL API прописывается в `access/config.json` → `apiBase` (приложение
 читает его с GitHub, без пересборки `.ipa`).

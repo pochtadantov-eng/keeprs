@@ -1,4 +1,4 @@
-import { adminPinOk, corsHeaders, normId, sql } from "../../../lib/db";
+import { adminAuthorized, corsHeaders, json, normId, sql } from "../../../lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -7,9 +7,9 @@ export async function OPTIONS(request) {
 }
 
 export async function GET(request) {
-  const headers = { ...corsHeaders(request), "content-type": "application/json" };
-  if (!adminPinOk(request)) {
-    return Response.json({ error: "unauthorized" }, { status: 401, headers });
+  const auth = await adminAuthorized(request);
+  if (!auth.ok) {
+    return json(request, { error: auth.reason }, auth.reason === "admin_pin_unset" ? 503 : 401);
   }
   try {
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
@@ -20,33 +20,27 @@ export async function GET(request) {
        order by last_seen desc
        limit 500`,
     );
-    return Response.json(
-      {
-        mode,
-        users: rows.map((u) => ({
-          id: u.id,
-          status: u.status,
-          name: u.name,
-          platform: u.platform,
-          firstSeen: u.first_seen,
-          lastSeen: u.last_seen,
-          hits: u.hits,
-        })),
-      },
-      { headers },
-    );
+    return json(request, {
+      mode,
+      users: rows.map((u) => ({
+        id: u.id,
+        status: u.status,
+        name: u.name,
+        platform: u.platform,
+        firstSeen: u.first_seen,
+        lastSeen: u.last_seen,
+        hits: u.hits,
+      })),
+    });
   } catch (error) {
-    return Response.json(
-      { error: "server", message: error?.message || String(error) },
-      { status: 500, headers },
-    );
+    return json(request, { error: "server", message: error?.message || String(error) }, 500);
   }
 }
 
 export async function POST(request) {
-  const headers = { ...corsHeaders(request), "content-type": "application/json" };
-  if (!adminPinOk(request)) {
-    return Response.json({ error: "unauthorized" }, { status: 401, headers });
+  const auth = await adminAuthorized(request);
+  if (!auth.ok) {
+    return json(request, { error: auth.reason }, auth.reason === "admin_pin_unset" ? 503 : 401);
   }
   try {
     const body = await request.json().catch(() => ({}));
@@ -56,15 +50,15 @@ export async function POST(request) {
          on conflict (key) do update set value = excluded.value`,
         [body.mode],
       );
-      return Response.json({ ok: true, mode: body.mode }, { headers });
+      return json(request, { ok: true, mode: body.mode });
     }
     const id = normId(body.id);
     if (id.length < 4) {
-      return Response.json({ error: "bad_id" }, { status: 400, headers });
+      return json(request, { error: "bad_id" }, 400);
     }
     const status = body.status;
     if (!["allowed", "blocked", "pending"].includes(status)) {
-      return Response.json({ error: "bad_status" }, { status: 400, headers });
+      return json(request, { error: "bad_status" }, 400);
     }
     const name = String(body.name || "").slice(0, 80);
     await sql(
@@ -76,31 +70,28 @@ export async function POST(request) {
          last_seen = users.last_seen`,
       [id, status, name],
     );
-    return Response.json({ ok: true, id, status }, { headers });
+    return json(request, { ok: true, id, status });
   } catch (error) {
-    return Response.json(
-      { error: "server", message: error?.message || String(error) },
-      { status: 500, headers },
-    );
+    return json(request, { error: "server", message: error?.message || String(error) }, 500);
   }
 }
 
 export async function DELETE(request) {
-  const headers = { ...corsHeaders(request), "content-type": "application/json" };
-  if (!adminPinOk(request)) {
-    return Response.json({ error: "unauthorized" }, { status: 401, headers });
+  const auth = await adminAuthorized(request);
+  if (!auth.ok) {
+    return json(request, { error: auth.reason }, auth.reason === "admin_pin_unset" ? 503 : 401);
   }
   try {
-    const id = normId(new URL(request.url).searchParams.get("id") || (await request.json().catch(() => ({}))).id);
+    const id = normId(
+      new URL(request.url).searchParams.get("id") ||
+        (await request.json().catch(() => ({}))).id,
+    );
     if (id.length < 4) {
-      return Response.json({ error: "bad_id" }, { status: 400, headers });
+      return json(request, { error: "bad_id" }, 400);
     }
     await sql("delete from users where id = $1", [id]);
-    return Response.json({ ok: true, id }, { headers });
+    return json(request, { ok: true, id });
   } catch (error) {
-    return Response.json(
-      { error: "server", message: error?.message || String(error) },
-      { status: 500, headers },
-    );
+    return json(request, { error: "server", message: error?.message || String(error) }, 500);
   }
 }
