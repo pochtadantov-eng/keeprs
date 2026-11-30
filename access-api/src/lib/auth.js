@@ -235,14 +235,38 @@ export async function bootstrapAllowed() {
   return Number(rows[0]?.n || 0) === 0;
 }
 
+function ownerEmails() {
+  return String(process.env.ADMIN_OWNER_EMAIL || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function isOwnerIdentity(identity) {
+  const allowed = ownerEmails();
+  if (!allowed.length) return false;
+  const email = String(identity?.email || "").trim().toLowerCase();
+  return !!email && allowed.includes(email);
+}
+
 /**
- * Admin APIs: require the signed-in Cursor viewer (private/team app),
- * or a local passkey/PIN session as fallback for development.
+ * Admin APIs: owner Cursor identity (ADMIN_OWNER_EMAIL) or a PIN/passkey session.
+ * A random signed-in Cursor user is never admin.
  */
 export async function requireAdminAccess(request) {
   const identity = await getCursorIdentity(request);
-  if (identity.verified) {
+  if (identity.verified && isOwnerIdentity(identity)) {
     return { ok: true, via: identity.simulated ? "cursor-dev" : "cursor", identity };
+  }
+  // Local-only: allow simulated viewer when owner email is unset.
+  if (
+    identity.verified &&
+    identity.simulated &&
+    !process.env.CURSOR_APP_ID &&
+    !process.env.VERCEL &&
+    ownerEmails().length === 0
+  ) {
+    return { ok: true, via: "cursor-dev", identity };
   }
   const session = await requireAdminSession(request);
   if (session.ok) return { ...session, via: "session" };

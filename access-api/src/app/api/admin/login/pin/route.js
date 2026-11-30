@@ -14,7 +14,12 @@ export async function OPTIONS(request) {
 export async function POST(request) {
   try {
     const identity = await getIdentity(request);
-    if (identity.verified) {
+    const ownerList = String(process.env.ADMIN_OWNER_EMAIL || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const email = String(identity?.email || "").trim().toLowerCase();
+    if (identity.verified && ownerList.length && ownerList.includes(email)) {
       return createAdminSession(request, "owner");
     }
 
