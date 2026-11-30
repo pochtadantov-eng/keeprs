@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev -p 3456",
     "build": "next build && node scripts/migrate.mjs",
-    "start": "next start -p ${PORT:-3456}"
+    "start": "node scripts/migrate.mjs && next start -p ${PORT:-3456}",
+    "migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",
