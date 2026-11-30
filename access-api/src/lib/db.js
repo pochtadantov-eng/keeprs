@@ -197,18 +197,41 @@ export async function consumeDeviceBudget(request, id, action) {
   return { ok: true };
 }
 
-/** Admin PIN check (second factor / local). No default PIN. */
+/** Admin PIN check: env ADMIN_PIN (master) or in-app owner pin. */
 export async function adminAuthorized(request) {
-  const expected = process.env.ADMIN_PIN?.trim() ?? "";
-  if (!expected) return { ok: false, reason: "admin_pin_unset" };
-  // Reject trivially short pins even if someone set one in secrets.
-  if (expected.length < 8) return { ok: false, reason: "admin_pin_unset" };
-
-  const got =
+  const got = (
     request.headers.get("x-admin-pin") ||
     request.headers.get("x-admin-token") ||
-    "";
-  const pinOk = !!got && timingSafeEqualStr(got.trim(), expected);
+    ""
+  ).trim();
+
+  const expected = process.env.ADMIN_PIN?.trim() ?? "";
+  let pinOk = false;
+  if (got) {
+    if (expected && expected.length >= 4 && timingSafeEqualStr(got, expected)) {
+      pinOk = true;
+    } else {
+      try {
+        const { matchesOwnerPin } = await import("./owner");
+        pinOk = await matchesOwnerPin(got);
+      } catch {
+        pinOk = false;
+      }
+    }
+  }
+
+  // No master pin and no owner pin configured yet.
+  if (!expected && !pinOk) {
+    try {
+      const { ownerPinConfigured } = await import("./owner");
+      if (!(await ownerPinConfigured())) {
+        return { ok: false, reason: "admin_pin_unset" };
+      }
+    } catch {
+      return { ok: false, reason: "admin_pin_unset" };
+    }
+  }
+
   const rate = await consumeAdminPinAttempt(request, pinOk);
   if (!rate.ok) return rate;
   if (!pinOk) return { ok: false, reason: "unauthorized" };
