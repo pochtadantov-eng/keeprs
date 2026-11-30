@@ -1457,6 +1457,9 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
     <button type="button" class="primary" id="ag-copy">Скопировать ID</button>
     <button type="button" id="ag-refresh">Проверить</button>
   </div>
+  <div class="ag-actions" style="margin-top:10px">
+    <button type="button" id="ag-admin" style="width:100%">Я владелец — админ-панель</button>
+  </div>
   <div class="ag-status" id="ag-status"></div>
 </div>
 
@@ -2652,6 +2655,7 @@ $("#ag-id").textContent = Access.id;
 $("#ag-copy").addEventListener("click", accessCopyId);
 $("#ag-refresh").addEventListener("click", () => accessCheck());
 $("#ag-redeem").addEventListener("click", () => accessRedeemKey());
+$("#ag-admin").addEventListener("click", () => openAdminPanel());
 $("#ag-key").addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
@@ -4345,6 +4349,18 @@ async function openAdminPanel() {
   }
 }
 
+async function adminAllowSelf() {
+  try {
+    await accessSetUser(Access.id, "allowed", "owner");
+    Access.status = "allowed";
+    accessWriteCache("allowed", { mode: "allowlist" });
+    accessApplyGate();
+    accessSchedule();
+  } catch (_) {
+    /* panel still usable; gate may stay until key */
+  }
+}
+
 async function adminUnlock() {
   const pin = ($("#admin-pin-input").value || "").trim();
   const status = $("#admin-lock-status");
@@ -4372,6 +4388,7 @@ async function adminUnlock() {
     $("#admin-pin-input").value = "";
     $("#admin-new-pin").value = "";
     $("#admin-new-pin2").value = "";
+    await adminAllowSelf();
     adminShowPanel();
     await adminRefreshAll();
   } catch (e) {
