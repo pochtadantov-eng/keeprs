@@ -168,7 +168,13 @@ export function corsHeaders(request) {
     "cache-control": "no-store",
     vary: "Origin",
   };
-  if (origin && (ORIGIN_ALLOW.has(origin) || /^https:\/\/([a-z0-9-]+\.)*cursor\.com$/i.test(origin))) {
+  if (
+    origin &&
+    (ORIGIN_ALLOW.has(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)*cursor\.com$/i.test(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)*github\.io$/i.test(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)*apps\.grok\.bot$/i.test(origin))
+  ) {
     headers["access-control-allow-origin"] = origin;
   }
   return headers;
