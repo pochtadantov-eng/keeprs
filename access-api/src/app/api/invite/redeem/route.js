@@ -1,11 +1,7 @@
-import {
-  authorizeDeviceIdentity,
-  rotateDeviceToken,
-} from "../../../../lib/devices";
+import { rotateDeviceToken } from "../../../../lib/devices";
 import {
   consumeDeviceBudget,
   corsHeaders,
-  deviceAuthorized,
   json,
   normId,
   serverError,
@@ -18,15 +14,11 @@ export async function OPTIONS(request) {
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
 
+/**
+ * Public redeem: invite key + device id → allowlist entry + per-device token.
+ * No shared DEVICE_SECRET.
+ */
 export async function POST(request) {
-  const auth = deviceAuthorized(request);
-  if (!auth.ok) {
-    return json(
-      request,
-      { error: auth.reason },
-      auth.reason === "device_secret_unset" ? 503 : 401,
-    );
-  }
   try {
     const body = await request.json().catch(() => ({}));
     const id = normId(body.id);
@@ -35,13 +27,6 @@ export async function POST(request) {
     }
     const budget = await consumeDeviceBudget(request, id, "redeem");
     if (!budget.ok) return json(request, { error: budget.reason }, 429);
-
-    // Redeem itself proves possession of an invite key; allow minting/rotating
-    // a per-device token even if the previous local token was lost.
-    const identity = await authorizeDeviceIdentity(request, id, { mintIfMissing: true });
-    if (!identity.ok && identity.reason !== "bad_device_token") {
-      return json(request, { error: identity.reason }, 401);
-    }
 
     const result = await redeemInvite({
       userId: id,

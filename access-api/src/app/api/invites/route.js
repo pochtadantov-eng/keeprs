@@ -1,4 +1,4 @@
-import { requireAdminSession } from "../../../lib/auth";
+import { requireAdminAccess } from "../../../lib/auth";
 import { corsHeaders, json, serverError } from "../../../lib/db";
 import {
   createInvite,
@@ -14,7 +14,7 @@ export async function OPTIONS(request) {
 }
 
 export async function GET(request) {
-  const auth = await requireAdminSession(request);
+  const auth = await requireAdminAccess(request);
   if (!auth.ok) return auth.response;
   try {
     return json(request, { invites: await listInvites() });
@@ -24,7 +24,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const auth = await requireAdminSession(request);
+  const auth = await requireAdminAccess(request);
   if (!auth.ok) return auth.response;
   try {
     const body = await request.json().catch(() => ({}));
@@ -48,7 +48,7 @@ export async function POST(request) {
 }
 
 export async function DELETE(request) {
-  const auth = await requireAdminSession(request);
+  const auth = await requireAdminAccess(request);
   if (!auth.ok) return auth.response;
   try {
     const id =

@@ -303,7 +303,7 @@ export default function AdminPage() {
     >
       <h1 style={{ margin: "0 0 6px", fontSize: 28, letterSpacing: "-0.02em" }}>Кто пользуется Keeprs</h1>
       <p style={{ margin: "0 0 22px", color: "#8b97a8" }}>
-        Список устройств и доступ к ним. Для входа используйте passkey на вашем устройстве.
+        Список устройств и ключи доступа. Вход через ваш аккаунт Cursor.
       </p>
 
       {!authenticated ? (
@@ -320,21 +320,18 @@ export default function AdminPage() {
             }}
           />
           <p style={hint}>
-            Введите PIN из секретов приложения и нажмите «Войти». Passkey необязателен.
+            В private-приложении вход через Cursor. Иначе — PIN и кнопка «Войти».
           </p>
           <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
             <button type="button" onClick={loginWithPin} style={btn} disabled={busy || !pin}>
               Войти
             </button>
-            {!bootstrap ? (
-              <button type="button" onClick={loginPasskey} style={btnSecondary} disabled={busy}>
-                Войти через passkey
-              </button>
-            ) : (
-              <button type="button" onClick={setupPasskey} style={btnSecondary} disabled={busy || !pin}>
-                Привязать passkey
-              </button>
-            )}
+            <button type="button" onClick={loadSession} style={btnSecondary} disabled={busy}>
+              Обновить
+            </button>
+            <button type="button" onClick={loginPasskey} style={btnSecondary} disabled={busy}>
+              Passkey
+            </button>
           </div>
           {error ? <p style={{ ...hint, color: "#ff4766" }}>{error}</p> : null}
         </section>

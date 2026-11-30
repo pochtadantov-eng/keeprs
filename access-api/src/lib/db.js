@@ -44,15 +44,21 @@ function timingSafeEqualStr(a, b) {
   return out === 0;
 }
 
-function clientIp(request) {
+/** Prefer platform IP; never trust the leftmost client-supplied X-Forwarded-For hop. */
+export function clientIp(request) {
+  const real = (request.headers.get("x-real-ip") || "").trim();
+  if (real) return real;
   const fwd = request.headers.get("x-forwarded-for") || "";
-  const first = fwd.split(",")[0].trim();
-  return first || "unknown";
+  const parts = fwd
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length) return parts[parts.length - 1];
+  return "unknown";
 }
 
 async function consumeAdminPinAttempt(request, ok) {
   const key = "admin-pin:" + clientIp(request);
-  const now = new Date();
   const rows = await sql(
     "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
     [key],
@@ -65,8 +71,8 @@ async function consumeAdminPinAttempt(request, ok) {
   const windowMs = 15 * 60 * 1000;
   const freshWindow =
     !row || Date.now() - new Date(row.window_start).getTime() > windowMs;
-  const hits = ok ? 0 : (freshWindow ? 1 : (row.hits || 0) + 1);
-  const blockedUntil = !ok && hits >= 8 ? new Date(Date.now() + windowMs) : null;
+  const hits = ok ? 0 : freshWindow ? 1 : (row.hits || 0) + 1;
+  const blockedUntil = !ok && hits >= 5 ? new Date(Date.now() + windowMs) : null;
 
   await sql(
     `insert into rate_limits (key, window_start, hits, blocked_until)
@@ -86,12 +92,12 @@ async function consumeAdminPinAttempt(request, ok) {
 }
 
 export async function consumeDeviceBudget(request, id, action) {
-  const key = `device:${action}:${clientIp(request)}:${id}`;
+  const key = `device:${action}:${clientIp(request)}:${id || "none"}`;
   const windowMs = 60 * 1000;
   const limit =
     action === "heartbeat" ? 8 :
-    action === "redeem" ? 6 :
-    12;
+    action === "redeem" ? 5 :
+    10;
   const rows = await sql(
     "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
     [key],
@@ -120,7 +126,7 @@ export async function consumeDeviceBudget(request, id, action) {
   return { ok: true };
 }
 
-/** Admin: PIN only. No identity bypass and no default PIN. */
+/** Admin PIN check (second factor / local). No default PIN. */
 export async function adminAuthorized(request) {
   const expected = process.env.ADMIN_PIN?.trim() ?? "";
   if (!expected) return { ok: false, reason: "admin_pin_unset" };
@@ -134,20 +140,6 @@ export async function adminAuthorized(request) {
   if (!rate.ok) return rate;
   if (!pinOk) return { ok: false, reason: "unauthorized" };
   return { ok: true, via: "pin" };
-}
-
-/** Device APIs: require DEVICE_SECRET header. No shipped fallback. */
-export function deviceAuthorized(request) {
-  const expected = process.env.DEVICE_SECRET?.trim() ?? "";
-  if (!expected) return { ok: false, reason: "device_secret_unset" };
-  const got =
-    request.headers.get("x-device-secret") ||
-    request.headers.get("x-access-secret") ||
-    "";
-  if (!got || !timingSafeEqualStr(got.trim(), expected)) {
-    return { ok: false, reason: "unauthorized" };
-  }
-  return { ok: true };
 }
 
 const ORIGIN_ALLOW = new Set([
@@ -167,7 +159,7 @@ export function corsHeaders(request) {
   const headers = {
     "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
     "access-control-allow-headers":
-      "content-type,x-admin-pin,x-admin-token,x-device-secret,x-access-secret,x-device-token,x-access-token",
+      "content-type,x-admin-pin,x-admin-token,x-device-token,x-access-token",
     "access-control-max-age": "86400",
     "cache-control": "no-store",
     vary: "Origin",

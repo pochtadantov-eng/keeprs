@@ -1,4 +1,4 @@
-import { createAdminSession } from "../../../../../lib/auth";
+import { createAdminSession, getIdentity } from "../../../../../lib/auth";
 import { adminAuthorized, corsHeaders, json } from "../../../../../lib/db";
 
 export const dynamic = "force-dynamic";
@@ -7,17 +7,25 @@ export async function OPTIONS(request) {
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 }
 
-/** PIN → admin session. Primary login path (passkey is optional). */
+/**
+ * Prefer Cursor identity (private/team). On public apps (no identity header),
+ * ADMIN_PIN can open a session after rate-limited check.
+ */
 export async function POST(request) {
   try {
+    const identity = await getIdentity(request);
+    if (identity.verified) {
+      return createAdminSession(request, "owner");
+    }
+
     const body = await request.json().catch(() => ({}));
     const pinFromBody = String(body.pin || "").trim();
     const headers = new Headers(request.headers);
     if (pinFromBody && !headers.get("x-admin-pin")) {
       headers.set("x-admin-pin", pinFromBody);
     }
-    const authed = new Request(request.url, { method: "POST", headers });
-    const auth = await adminAuthorized(authed);
+    const authedReq = new Request(request.url, { method: "POST", headers });
+    const auth = await adminAuthorized(authedReq);
     if (!auth.ok) {
       const status =
         auth.reason === "admin_pin_unset" ? 503 :
