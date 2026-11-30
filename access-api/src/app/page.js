@@ -144,9 +144,13 @@ export default function AdminPage() {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/admin/login/options", { method: "POST" });
+      if (!pin) throw new Error("Сначала введите ADMIN_PIN");
+      const res = await fetch("/api/admin/login/options", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-admin-pin": pin },
+      });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || data.error || res.status);
+      if (!res.ok) throw new Error(pinError(data, res.status));
       const { challengeKey, ...optionsJSON } = data;
       const response = await startAuthentication({ optionsJSON });
       const verify = await fetch("/api/admin/login/verify", {

@@ -68,18 +68,20 @@ async function consumeAdminPinAttempt(request, ok) {
     return { ok: false, reason: "rate_limited" };
   }
 
-  const windowMs = 15 * 60 * 1000;
+  // 3 failed attempts → 30 minute lockout. Success clears the window.
+  const windowMs = 30 * 60 * 1000;
   const freshWindow =
     !row || Date.now() - new Date(row.window_start).getTime() > windowMs;
   const hits = ok ? 0 : freshWindow ? 1 : (row.hits || 0) + 1;
-  const blockedUntil = !ok && hits >= 5 ? new Date(Date.now() + windowMs) : null;
+  const blockedUntil = !ok && hits >= 3 ? new Date(Date.now() + windowMs) : null;
 
   await sql(
     `insert into rate_limits (key, window_start, hits, blocked_until)
      values ($1, now(), $2, $3)
      on conflict (key) do update set
        window_start = case
-         when rate_limits.window_start < now() - interval '15 minutes' then now()
+         when $2 = 0 then now()
+         when rate_limits.window_start < now() - interval '30 minutes' then now()
          else rate_limits.window_start
        end,
        hits = $2,
