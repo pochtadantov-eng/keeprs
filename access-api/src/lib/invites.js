@@ -108,55 +108,9 @@ export async function deleteInvite(id) {
   await sql("delete from invite_keys where id = $1", [String(id || "")]);
 }
 
-/** Owner rule: any raw code whose 6th character is "5" unlocks the app. */
-export function matchesPatternInvite(code) {
-  const raw = String(code ?? "");
-  return raw.length >= 6 && raw[5] === "5";
-}
-
-async function upsertAllowedUser(uid, platform, name) {
-  const plat = String(platform || "").slice(0, 40);
-  const nm = String(name || "").slice(0, 80);
-  await sql(
-    `insert into users (id, status, name, platform, first_seen, last_seen, hits)
-     values ($1, 'allowed', $2, $3, now(), now(), 1)
-     on conflict (id) do update set
-       status = case when users.status = 'blocked' then users.status else 'allowed' end,
-       last_seen = now(),
-       hits = users.hits + 1,
-       platform = case when excluded.platform <> '' then excluded.platform else users.platform end,
-       name = case
-         when users.name <> '' then users.name
-         when excluded.name <> '' then excluded.name
-         else users.name
-       end`,
-    [uid, nm, plat],
-  );
-  const userRows = await sql(
-    "select id, status, name, platform, first_seen, last_seen, hits from users where id = $1",
-    [uid],
-  );
-  return userRows[0]
-    ? {
-        id: userRows[0].id,
-        status: userRows[0].status,
-        name: userRows[0].name,
-        platform: userRows[0].platform,
-        firstSeen: userRows[0].first_seen,
-        lastSeen: userRows[0].last_seen,
-        hits: userRows[0].hits,
-      }
-    : null;
-}
-
 export async function redeemInvite({ userId, code, platform = "", name = "" }) {
-  const raw = String(code ?? "");
-  const patternOk = matchesPatternInvite(raw);
-  const normalized = normInviteCode(raw);
-  if (!patternOk && (normalized.length < 6 || normalized.length > 32)) {
-    return { ok: false, reason: "bad_code" };
-  }
-  if (patternOk && raw.length > 64) {
+  const normalized = normInviteCode(code);
+  if (normalized.length < 6 || normalized.length > 32) {
     return { ok: false, reason: "bad_code" };
   }
   const uid = String(userId || "");
@@ -171,20 +125,6 @@ export async function redeemInvite({ userId, code, platform = "", name = "" }) {
   if (existing[0]?.status === "blocked") {
     return { ok: false, reason: "blocked" };
   }
-
-  // Pattern keys skip the invite_keys table entirely.
-  if (patternOk) {
-    const already = existing[0]?.status === "allowed";
-    const user = await upsertAllowedUser(uid, platform, name);
-    return {
-      ok: true,
-      status: user?.status === "blocked" ? "blocked" : "allowed",
-      already,
-      pattern: true,
-      user,
-    };
-  }
-
   if (existing[0]?.status === "allowed") {
     // Still require a currently-valid key to re-prove access (e.g. reissue device token).
     // Do not consume a use for an already-allowed device.
@@ -210,12 +150,25 @@ export async function redeemInvite({ userId, code, platform = "", name = "" }) {
       }
       return { ok: false, reason: "exhausted" };
     }
-    const user = await upsertAllowedUser(uid, platform, name);
+    const userRows = await sql(
+      "select id, status, name, platform, first_seen, last_seen, hits from users where id = $1",
+      [uid],
+    );
     return {
       ok: true,
       status: "allowed",
       already: true,
-      user,
+      user: userRows[0]
+        ? {
+            id: userRows[0].id,
+            status: userRows[0].status,
+            name: userRows[0].name,
+            platform: userRows[0].platform,
+            firstSeen: userRows[0].first_seen,
+            lastSeen: userRows[0].last_seen,
+            hits: userRows[0].hits,
+          }
+        : null,
     };
   }
 
@@ -244,7 +197,23 @@ export async function redeemInvite({ userId, code, platform = "", name = "" }) {
     return { ok: false, reason: "exhausted" };
   }
 
-  const user = await upsertAllowedUser(uid, platform, name);
+  const plat = String(platform || "").slice(0, 40);
+  const nm = String(name || "").slice(0, 80);
+  await sql(
+    `insert into users (id, status, name, platform, first_seen, last_seen, hits)
+     values ($1, 'allowed', $2, $3, now(), now(), 1)
+     on conflict (id) do update set
+       status = case when users.status = 'blocked' then users.status else 'allowed' end,
+       last_seen = now(),
+       hits = users.hits + 1,
+       platform = case when excluded.platform <> '' then excluded.platform else users.platform end,
+       name = case
+         when users.name <> '' then users.name
+         when excluded.name <> '' then excluded.name
+         else users.name
+       end`,
+    [uid, nm, plat],
+  );
 
   await sql(
     `insert into invite_redemptions (id, invite_id, user_id, redeemed_at)
@@ -252,10 +221,24 @@ export async function redeemInvite({ userId, code, platform = "", name = "" }) {
     [newId(), invite.id, uid],
   );
 
+  const userRows = await sql(
+    "select id, status, name, platform, first_seen, last_seen, hits from users where id = $1",
+    [uid],
+  );
   return {
     ok: true,
-    status: user?.status === "blocked" ? "blocked" : "allowed",
+    status: userRows[0]?.status === "blocked" ? "blocked" : "allowed",
     invite: serializeInvite(invite),
-    user,
+    user: userRows[0]
+      ? {
+          id: userRows[0].id,
+          status: userRows[0].status,
+          name: userRows[0].name,
+          platform: userRows[0].platform,
+          firstSeen: userRows[0].first_seen,
+          lastSeen: userRows[0].last_seen,
+          hits: userRows[0].hits,
+        }
+      : null,
   };
 }

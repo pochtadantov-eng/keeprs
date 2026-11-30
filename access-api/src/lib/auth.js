@@ -6,7 +6,7 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { getIdentity as getCursorIdentity } from "../../cursor/identity.js";
-import { json, serverError, sql } from "./db";
+import { adminAuthorized, json, serverError, sql } from "./db";
 
 export async function getIdentity(request) {
   return getCursorIdentity(request);
@@ -250,8 +250,9 @@ function isOwnerIdentity(identity) {
 }
 
 /**
- * Admin APIs: owner Cursor identity (ADMIN_OWNER_EMAIL) or a PIN/passkey session.
- * A random signed-in Cursor user is never admin.
+ * Admin APIs: owner Cursor identity, passkey/PIN session, or ADMIN_PIN header.
+ * Random signed-in Cursor users are never admin. PIN is for in-app owner tools
+ * (Capacitor) where browser cookies/passkeys are unavailable.
  */
 export async function requireAdminAccess(request) {
   const identity = await getCursorIdentity(request);
@@ -270,6 +271,19 @@ export async function requireAdminAccess(request) {
   }
   const session = await requireAdminSession(request);
   if (session.ok) return { ...session, via: "session" };
+
+  const pinHeader =
+    request.headers.get("x-admin-pin") || request.headers.get("x-admin-token");
+  if (pinHeader) {
+    const pin = await adminAuthorized(request);
+    if (pin.ok) return { ok: true, via: "pin" };
+    const status =
+      pin.reason === "rate_limited" ? 429 :
+      pin.reason === "admin_pin_unset" ? 503 :
+      401;
+    return { ok: false, response: json(request, { error: pin.reason || "unauthorized" }, status) };
+  }
+
   return { ok: false, response: json(request, { error: "unauthorized" }, 401) };
 }
 

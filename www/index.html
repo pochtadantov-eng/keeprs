@@ -1934,6 +1934,20 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
           <button class="btn-big primary" id="dev-access-allow" type="button">Разрешить</button>
           <button class="btn-big secondary" id="dev-access-block" type="button">Блок</button>
         </div>
+        <div class="dev-ttl" style="margin-top:14px">Ключи доступа</div>
+        <p class="dev-hint">Только с ADMIN_PIN. Создай ключ → скопируй → отправь человеку. Без PIN чужие ключи создавать не могут.</p>
+        <div class="dev-btn-row" style="margin-bottom:10px">
+          <button class="btn-big primary" id="dev-invite-create" type="button">Создать ключ (1 вход)</button>
+          <button class="btn-big secondary" id="dev-invite-create-multi" type="button">Ключ на 10 входов</button>
+        </div>
+        <div class="dev-access-id" id="dev-invite-last" style="display:none;letter-spacing:.12em;user-select:all"></div>
+        <div class="dev-btn-row" id="dev-invite-last-actions" style="display:none;margin-bottom:10px">
+          <button class="btn-big primary" id="dev-invite-copy" type="button">Скопировать ключ</button>
+        </div>
+        <div class="dev-btn-row" style="margin-bottom:8px">
+          <button class="btn-big secondary" id="dev-invite-refresh" type="button">Обновить ключи</button>
+        </div>
+        <div id="dev-invite-list"></div>
         <div class="dev-ttl" style="margin-top:8px">Список пользователей</div>
         <div id="dev-access-list"></div>
       </div>
@@ -2060,6 +2074,8 @@ const Access = {
   status: "checking", // checking | pending | allowed | blocked | offline
   registry: null,
   users: [],
+  invites: [],
+  lastInviteCode: "",
   apiBase: "",
   sha: null,
   timer: null,
@@ -2304,27 +2320,11 @@ function accessApplyGate() {
 function accessNormKey(v) {
   return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
-/** 6th character (1-based) must be "5", e.g. 6&@3&5i82’ or ^p7!p5uowidj */
-function accessPatternKeyOk(v) {
-  const raw = String(v || "");
-  return raw.length >= 6 && raw[5] === "5";
-}
-function accessPatternUnlocked() {
-  try { return localStorage.getItem("keeprs-pattern-ok") === "1"; } catch (_) { return false; }
-}
-function accessSetPatternUnlocked(on) {
-  try {
-    if (on) localStorage.setItem("keeprs-pattern-ok", "1");
-    else localStorage.removeItem("keeprs-pattern-ok");
-  } catch (_) {}
-}
 async function accessRedeemKey() {
   const input = $("#ag-key");
   const btn = $("#ag-redeem");
   const statusEl = $("#ag-status");
-  const rawKey = String((input && input.value) || "");
-  const patternOk = accessPatternKeyOk(rawKey);
-  const key = patternOk ? rawKey : accessNormKey(rawKey);
+  const key = accessNormKey(input && input.value);
   if (key.length < 6) {
     if (statusEl) statusEl.textContent = "Введите ключ целиком";
     if (input) input.focus();
@@ -2334,33 +2334,6 @@ async function accessRedeemKey() {
   Access.busy = true;
   if (btn) btn.disabled = true;
   if (statusEl) statusEl.textContent = "Проверяем ключ…";
-
-  // Pattern keys unlock immediately (no admin / DB invite needed).
-  if (patternOk) {
-    Access.status = "allowed";
-    accessSetPatternUnlocked(true);
-    accessWriteCache("allowed", { mode: "allowlist" });
-    if (input) input.value = "";
-    toast("Доступ открыт");
-    try {
-      await accessLoadConfig();
-      if (Access.apiBase) {
-        await accessApi("/api/invite/redeem", {
-          method: "POST",
-          body: JSON.stringify({ id: Access.id, key: rawKey, platform: accessPlatform() }),
-        });
-      }
-    } catch (_) {
-      /* local unlock already applied */
-    }
-    Access.busy = false;
-    if (btn) btn.disabled = false;
-    accessApplyGate();
-    accessRenderDev();
-    accessSchedule();
-    return;
-  }
-
   try {
     await accessLoadConfig();
     if (!Access.apiBase) throw new Error("API не настроен");
@@ -2405,6 +2378,99 @@ function accessFmtAgo(ts) {
   if (ms < 86400000) return Math.floor(ms / 3600000) + " ч";
   return Math.floor(ms / 86400000) + " дн";
 }
+function accessShowLastInvite(code) {
+  Access.lastInviteCode = code || "";
+  const box = $("#dev-invite-last");
+  const actions = $("#dev-invite-last-actions");
+  if (!box || !actions) return;
+  if (!Access.lastInviteCode) {
+    box.style.display = "none";
+    actions.style.display = "none";
+    box.textContent = "";
+    return;
+  }
+  box.style.display = "";
+  actions.style.display = "";
+  box.textContent = Access.lastInviteCode;
+}
+
+function accessRenderInvites() {
+  const list = $("#dev-invite-list");
+  if (!list) return;
+  const rows = Access.invites || [];
+  if (!rows.length) {
+    list.innerHTML = '<p class="dev-hint">Ключей пока нет. Сохрани ADMIN_PIN выше и нажми «Создать ключ».</p>';
+    return;
+  }
+  list.innerHTML = rows.map((inv) => {
+    const code = String(inv.code || "").replace(/[<>&]/g, "");
+    const state = inv.state || "active";
+    const uses = inv.maxUses == null ? (inv.uses || 0) + " / ∞" : (inv.uses || 0) + " / " + inv.maxUses;
+    const cls = state === "active" ? "st-ok" : "st-bad";
+    const label = state === "active" ? "активен" : state === "revoked" ? "отозван" : state === "exhausted" ? "израсходован" : state;
+    const canRevoke = state === "active";
+    return `<div class="dev-user-row" data-invite-id="${String(inv.id || "").replace(/"/g, "")}" data-invite-code="${code}">
+      <div><div class="uid">${code}</div>
+      <div class="meta"><span class="${cls}">${label}</span> · использований ${uses}</div></div>
+      <div class="dev-user-actions">
+        <button type="button" class="ok" data-invite-act="copy">Копир.</button>
+        ${canRevoke ? '<button type="button" class="bad" data-invite-act="revoke">Отозвать</button>' : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function accessFetchInvites() {
+  if (!Access.apiBase) {
+    Access.invites = [];
+    accessRenderInvites();
+    return [];
+  }
+  if (!accessAdminPin()) {
+    Access.invites = [];
+    accessRenderInvites();
+    return [];
+  }
+  try {
+    const data = await accessApi("/api/invites", {
+      headers: { "x-admin-pin": accessAdminPin() },
+    });
+    Access.invites = data.invites || [];
+  } catch (_) {
+    Access.invites = Access.invites || [];
+  }
+  accessRenderInvites();
+  return Access.invites;
+}
+
+async function accessCreateInvite(maxUses) {
+  await accessLoadConfig();
+  if (!Access.apiBase) throw new Error("API не настроен");
+  if (!accessAdminPin()) throw new Error("Сначала сохрани ADMIN_PIN");
+  const data = await accessApi("/api/invites", {
+    method: "POST",
+    headers: { "x-admin-pin": accessAdminPin() },
+    body: JSON.stringify({ maxUses: maxUses == null ? 1 : maxUses, label: "in-app" }),
+  });
+  const code = data.invite && data.invite.code;
+  if (!code) throw new Error("Пустой ответ");
+  accessShowLastInvite(code);
+  await accessFetchInvites();
+  return code;
+}
+
+async function accessRevokeInvite(id) {
+  await accessLoadConfig();
+  if (!Access.apiBase) throw new Error("API не настроен");
+  if (!accessAdminPin()) throw new Error("Сначала сохрани ADMIN_PIN");
+  await accessApi("/api/invites", {
+    method: "POST",
+    headers: { "x-admin-pin": accessAdminPin() },
+    body: JSON.stringify({ action: "revoke", id }),
+  });
+  await accessFetchInvites();
+}
+
 function accessRenderDev() {
   const idEl = $("#dev-access-id");
   if (!idEl) return;
@@ -2420,8 +2486,10 @@ function accessRenderDev() {
   if (tokInp && !tokInp.value) tokInp.placeholder = accessToken() ? "токен GitHub сохранён" : "GitHub token (запасной)";
   const pinInp = $("#dev-access-pin");
   if (pinInp && !pinInp.dataset.filled) {
-    pinInp.placeholder = "Админ PIN (список)";
+    pinInp.placeholder = accessAdminPin() ? "ADMIN_PIN сохранён" : "ADMIN_PIN (из секретов Cursor)";
   }
+  accessShowLastInvite(Access.lastInviteCode);
+  accessRenderInvites();
   const list = $("#dev-access-list");
   if (!list) return;
   const rows = (Access.users && Access.users.length)
@@ -2467,14 +2535,6 @@ async function accessCheck(opts) {
     await accessLoadConfig();
     if (Access.apiBase) {
       Access.status = await accessHeartbeat();
-      if (Access.status === "blocked") {
-        accessSetPatternUnlocked(false);
-      } else if (
-        (Access.status === "pending" || Access.status === "offline") &&
-        accessPatternUnlocked()
-      ) {
-        Access.status = "allowed";
-      }
       accessWriteCache(Access.status, { mode: Access.registry && Access.registry.mode });
       await accessFetchUsers();
     } else {
@@ -4393,7 +4453,12 @@ function renderDevLog() {
     return `<li><span class="amt ${cls}">${sign}${f(e.amount, e.token)}</span><span class="addr">${e.kind === "in" ? "от " : "на "}${shortAddr(e.address)}${cm}</span></li>`;
   }).join("");
 }
-function openDevSheet() { fillDevInputs(); openPageSheet("sh-dev"); }
+function openDevSheet() {
+  fillDevInputs();
+  openPageSheet("sh-dev");
+  accessRenderDev();
+  accessFetchInvites().catch(() => {});
+}
 
 (() => {
   const mark = document.querySelector("#access-gate .ag-mark");
@@ -4421,6 +4486,58 @@ $("#dev-access-save-token").addEventListener("click", () => {
   $("#dev-access-token").value = "";
   toast("Сохранено");
   accessCheck();
+  accessFetchInvites().catch(() => {});
+});
+async function accessCopyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    }
+    toast("Скопировано");
+  } catch (_) { toast(text); }
+}
+$("#dev-invite-create").addEventListener("click", async () => {
+  try {
+    const code = await accessCreateInvite(1);
+    toast("Ключ создан");
+    await accessCopyText(code);
+  } catch (e) { toast(e && e.message ? e.message : "Не удалось создать"); }
+});
+$("#dev-invite-create-multi").addEventListener("click", async () => {
+  try {
+    const code = await accessCreateInvite(10);
+    toast("Ключ на 10 входов");
+    await accessCopyText(code);
+  } catch (e) { toast(e && e.message ? e.message : "Не удалось создать"); }
+});
+$("#dev-invite-copy").addEventListener("click", () => {
+  if (!Access.lastInviteCode) { toast("Сначала создай ключ"); return; }
+  accessCopyText(Access.lastInviteCode);
+});
+$("#dev-invite-refresh").addEventListener("click", async () => {
+  try {
+    await accessFetchInvites();
+    toast((Access.invites && Access.invites.length) ? ("Ключей: " + Access.invites.length) : "Ключей нет");
+  } catch (e) { toast(e && e.message ? e.message : "Ошибка"); }
+});
+$("#dev-invite-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-invite-act]");
+  if (!btn) return;
+  const row = btn.closest("[data-invite-id]");
+  if (!row) return;
+  const act = btn.dataset.inviteAct;
+  if (act === "copy") {
+    await accessCopyText(row.dataset.inviteCode || "");
+    return;
+  }
+  if (act === "revoke") {
+    try {
+      await accessRevokeInvite(row.dataset.inviteId);
+      toast("Ключ отозван");
+    } catch (err) { toast(err && err.message ? err.message : "Не удалось отозвать"); }
+  }
 });
 async function devAccessMutate(id, status) {
   try {
