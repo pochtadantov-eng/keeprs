@@ -5,10 +5,48 @@ import pg from "pg";
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 let pool;
 let local;
+let migrated;
+
+async function ensurePostgresMigrations(client) {
+  await client.query(
+    "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
+  );
+  const done = new Set(
+    (await client.query("select name from schema_migrations")).rows.map((r) => r.name),
+  );
+  const files = (await readdir("migrations").catch(() => []))
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  for (const file of files.filter((f) => !done.has(f))) {
+    await client.query("begin");
+    try {
+      await client.query(await readFile(`migrations/${file}`, "utf8"));
+      await client.query("insert into schema_migrations (name) values ($1)", [file]);
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    }
+  }
+}
 
 export async function sql(text, params = []) {
   if (databaseUrl !== "") {
     pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    if (!migrated) {
+      migrated = (async () => {
+        const client = await pool.connect();
+        try {
+          await ensurePostgresMigrations(client);
+        } finally {
+          client.release();
+        }
+      })().catch((error) => {
+        migrated = undefined;
+        throw error;
+      });
+    }
+    await migrated;
     return (await pool.query(text, params)).rows;
   }
   local ??= startLocal().catch((error) => {

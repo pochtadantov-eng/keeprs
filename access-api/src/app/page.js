@@ -307,7 +307,7 @@ export default function AdminPage() {
     >
       <h1 style={{ margin: "0 0 6px", fontSize: 28, letterSpacing: "-0.02em" }}>Кто пользуется Keeprs</h1>
       <p style={{ margin: "0 0 22px", color: "#8b97a8" }}>
-        Список устройств и ключи доступа. Вход через ваш аккаунт Cursor.
+        Список устройств и ключи доступа. Вход по ADMIN_PIN.
       </p>
 
       {!authenticated ? (
