@@ -1093,15 +1093,28 @@ html.cap.kb-on .sf-body .cta-row { padding-bottom: 0; }
   font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-size: 28px; font-weight: 750; letter-spacing: .18em; margin-bottom: 14px;
 }
+.access-gate .ag-key-wrap {
+  width: min(100%, 320px); display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px;
+}
+.access-gate .ag-key-wrap.hidden { display: none; }
+.access-gate .ag-key {
+  width: 100%; height: 48px; border: 1px solid rgba(255,255,255,.08); border-radius: 14px;
+  background: var(--surface); color: #fff; font: inherit; font-size: 17px; font-weight: 600;
+  letter-spacing: .12em; text-align: center; text-transform: uppercase; outline: none;
+  box-sizing: border-box; padding: 0 14px;
+}
+.access-gate .ag-key::placeholder { letter-spacing: .04em; text-transform: none; font-weight: 500; color: var(--fg-faint); }
 .access-gate .ag-actions { display: flex; gap: 10px; width: min(100%, 320px); }
 .access-gate .ag-actions button {
   flex: 1; height: 48px; border: none; border-radius: 14px;
   background: var(--surface-2); color: #fff; font: inherit; font-size: 15px; font-weight: 600;
 }
 .access-gate .ag-actions button.primary { background: var(--accent); }
+.access-gate .ag-actions button:disabled { opacity: .55; }
 .access-gate .ag-status { margin-top: 16px; font-size: 13px; color: var(--fg-faint); min-height: 18px; }
 .access-gate.blocked .ag-mark { background: linear-gradient(160deg, #ff4766, #8f1d35); }
 .access-gate.blocked .ag-id { opacity: .7; }
+.access-gate.blocked .ag-key-wrap { display: none; }
 
 /* ===== Receive address / wallets / settings / battery / manage / scan ===== */
 .recv-box { display: flex; flex-direction: column; align-items: center; padding: 8px 20px 24px; text-align: center; }
@@ -1434,8 +1447,12 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
     <svg viewBox="0 0 64 64" fill="none"><path d="M18 12h28a6 6 0 0 1 6 6v10.5a20 20 0 0 1-20 20h0a20 20 0 0 1-20-20V18a6 6 0 0 1 6-6z" stroke="#fff" stroke-width="4"/><path d="M32 28v8" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="24" r="2.5" fill="#fff"/></svg>
   </div>
   <h1 id="ag-title">Ожидание доступа</h1>
-  <p class="ag-sub" id="ag-sub">Отправьте этот ID владельцу, чтобы он выдал доступ к приложению.</p>
+  <p class="ag-sub" id="ag-sub">Введите ключ, который вам выдал владелец, или отправьте свой ID.</p>
   <div class="ag-id" id="ag-id">————</div>
+  <div class="ag-key-wrap" id="ag-key-wrap">
+    <input id="ag-key" class="ag-key" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Ключ доступа" aria-label="Ключ доступа" />
+    <button type="button" class="primary" id="ag-redeem" style="height:48px;border:none;border-radius:14px;background:var(--accent);color:#fff;font:inherit;font-size:15px;font-weight:600;width:100%">Войти по ключу</button>
+  </div>
   <div class="ag-actions">
     <button type="button" class="primary" id="ag-copy">Скопировать ID</button>
     <button type="button" id="ag-refresh">Проверить</button>
@@ -2226,6 +2243,7 @@ function accessApplyGate() {
   const gate = $("#access-gate");
   if (!gate) return;
   const title = $("#ag-title"), sub = $("#ag-sub"), statusEl = $("#ag-status");
+  const keyWrap = $("#ag-key-wrap");
   $("#ag-id").textContent = Access.id;
   gate.classList.toggle("blocked", Access.status === "blocked");
   if (Access.status === "allowed") {
@@ -2235,6 +2253,8 @@ function accessApplyGate() {
   }
   gate.classList.add("show");
   document.documentElement.classList.add("access-locked");
+  const showKey = Access.status !== "blocked" && Access.status !== "checking";
+  if (keyWrap) keyWrap.classList.toggle("hidden", !showKey);
   if (Access.status === "blocked") {
     title.textContent = "Доступ заблокирован";
     sub.textContent = "Владелец отключил это устройство. ID ниже — на случай обращения.";
@@ -2249,9 +2269,61 @@ function accessApplyGate() {
     statusEl.textContent = "Проверка…";
   } else {
     title.textContent = "Ожидание доступа";
-    sub.textContent = "Отправьте этот ID владельцу, чтобы он выдал доступ к приложению.";
+    sub.textContent = "Введите ключ от владельца или отправьте ему свой ID.";
     statusEl.textContent = "Статус: ожидание";
   }
+}
+function accessNormKey(v) {
+  return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+async function accessRedeemKey() {
+  const input = $("#ag-key");
+  const btn = $("#ag-redeem");
+  const statusEl = $("#ag-status");
+  const key = accessNormKey(input && input.value);
+  if (key.length < 6) {
+    if (statusEl) statusEl.textContent = "Введите ключ целиком";
+    if (input) input.focus();
+    return;
+  }
+  if (Access.busy) return;
+  Access.busy = true;
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.textContent = "Проверяем ключ…";
+  try {
+    await accessLoadConfig();
+    if (!Access.apiBase) throw new Error("API не настроен");
+    const data = await accessApi("/api/invite/redeem", {
+      method: "POST",
+      body: JSON.stringify({ id: Access.id, key, platform: accessPlatform() }),
+    });
+    Access.status = data.status || "allowed";
+    if (Access.status === "allowed") {
+      accessWriteCache(Access.status, { mode: "allowlist" });
+      if (input) input.value = "";
+      toast("Доступ открыт");
+    } else if (statusEl) {
+      statusEl.textContent = "Статус: " + Access.status;
+    }
+  } catch (e) {
+    const raw = e && e.message ? String(e.message) : "";
+    const map = {
+      invalid: "Неверный ключ",
+      revoked: "Ключ отозван",
+      expired: "Срок ключа истёк",
+      exhausted: "Ключ уже использован",
+      blocked: "Устройство заблокировано",
+      bad_code: "Неверный формат ключа",
+      rate_limited: "Слишком много попыток, подождите",
+    };
+    const msg = map[raw] || raw || "Не удалось применить ключ";
+    if (statusEl) statusEl.textContent = msg;
+  }
+  Access.busy = false;
+  if (btn) btn.disabled = false;
+  accessApplyGate();
+  accessRenderDev();
+  if (Access.status === "allowed") accessSchedule();
 }
 function accessFmtAgo(ts) {
   if (!ts) return "";
@@ -2375,6 +2447,13 @@ async function accessCopyId() {
 $("#ag-id").textContent = Access.id;
 $("#ag-copy").addEventListener("click", accessCopyId);
 $("#ag-refresh").addEventListener("click", () => accessCheck());
+$("#ag-redeem").addEventListener("click", () => accessRedeemKey());
+$("#ag-key").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    accessRedeemKey();
+  }
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") accessCheck({ silent: true });
 });
