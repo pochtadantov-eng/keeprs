@@ -1,3 +1,4 @@
+import { authorizeDeviceIdentity } from "../../../lib/devices";
 import {
   consumeDeviceBudget,
   corsHeaders,
@@ -26,6 +27,13 @@ export async function GET(request) {
     }
     const budget = await consumeDeviceBudget(request, id, "check");
     if (!budget.ok) return json(request, { error: budget.reason }, 429);
+
+    const identity = await authorizeDeviceIdentity(request, id, { mintIfMissing: false });
+    if (!identity.ok) {
+      const status = identity.reason === "device_token_required" ? 401 : 401;
+      return json(request, { error: identity.reason }, status);
+    }
+
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
     const mode = modeRow[0]?.value === "allowlist" ? "allowlist" : "open";
     const rows = await sql(

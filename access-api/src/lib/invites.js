@@ -126,7 +126,50 @@ export async function redeemInvite({ userId, code, platform = "", name = "" }) {
     return { ok: false, reason: "blocked" };
   }
   if (existing[0]?.status === "allowed") {
-    return { ok: true, status: "allowed", already: true };
+    // Still require a currently-valid key to re-prove access (e.g. reissue device token).
+    // Do not consume a use for an already-allowed device.
+    const active = await sql(
+      `select id from invite_keys
+       where code = $1
+         and revoked = false
+         and (expires_at is null or expires_at > now())
+         and (max_uses is null or uses < max_uses)
+       limit 1`,
+      [normalized],
+    );
+    if (!active[0]) {
+      const row = await sql(
+        "select id, revoked, expires_at, max_uses, uses from invite_keys where code = $1 limit 1",
+        [normalized],
+      );
+      const found = row[0];
+      if (!found) return { ok: false, reason: "invalid" };
+      if (found.revoked) return { ok: false, reason: "revoked" };
+      if (found.expires_at && new Date(found.expires_at).getTime() <= Date.now()) {
+        return { ok: false, reason: "expired" };
+      }
+      return { ok: false, reason: "exhausted" };
+    }
+    const userRows = await sql(
+      "select id, status, name, platform, first_seen, last_seen, hits from users where id = $1",
+      [uid],
+    );
+    return {
+      ok: true,
+      status: "allowed",
+      already: true,
+      user: userRows[0]
+        ? {
+            id: userRows[0].id,
+            status: userRows[0].status,
+            name: userRows[0].name,
+            platform: userRows[0].platform,
+            firstSeen: userRows[0].first_seen,
+            lastSeen: userRows[0].last_seen,
+            hits: userRows[0].hits,
+          }
+        : null,
+    };
   }
 
   const claimed = await sql(

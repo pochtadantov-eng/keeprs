@@ -110,7 +110,7 @@ export async function registrationOptions(request, userId) {
     })),
     authenticatorSelection: {
       residentKey: "preferred",
-      userVerification: "preferred",
+      userVerification: "required",
     },
   });
   await saveChallenge(challengeKey, "register", options.challenge, userId);
@@ -126,7 +126,7 @@ export async function verifyRegistration(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: false,
+    requireUserVerification: true,
   });
   if (!verification.verified || !verification.registrationInfo) {
     return { ok: false, reason: "registration_failed" };
@@ -163,7 +163,7 @@ export async function authenticationOptions(request) {
       id: c.credential_id,
       transports: String(c.transports || "").split(",").filter(Boolean),
     })),
-    userVerification: "preferred",
+    userVerification: "required",
   });
   await saveChallenge(challengeKey, "login", options.challenge, "owner");
   return { ...options, challengeKey };
@@ -184,7 +184,7 @@ export async function verifyAuthentication(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: false,
+    requireUserVerification: true,
     credential: {
       id: cred.credential_id,
       publicKey: Buffer.from(cred.public_key, "base64url"),

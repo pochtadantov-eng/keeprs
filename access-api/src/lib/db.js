@@ -88,7 +88,10 @@ async function consumeAdminPinAttempt(request, ok) {
 export async function consumeDeviceBudget(request, id, action) {
   const key = `device:${action}:${clientIp(request)}:${id}`;
   const windowMs = 60 * 1000;
-  const limit = action === "heartbeat" ? 12 : 30;
+  const limit =
+    action === "heartbeat" ? 8 :
+    action === "redeem" ? 6 :
+    12;
   const rows = await sql(
     "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
     [key],
@@ -156,6 +159,7 @@ const ORIGIN_ALLOW = new Set([
   "http://127.0.0.1:3456",
   "http://localhost:8000",
   "http://127.0.0.1:8000",
+  "https://pochtadantov-eng.github.io",
 ]);
 
 export function corsHeaders(request) {
@@ -163,7 +167,7 @@ export function corsHeaders(request) {
   const headers = {
     "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
     "access-control-allow-headers":
-      "content-type,x-admin-pin,x-admin-token,x-device-secret,x-access-secret",
+      "content-type,x-admin-pin,x-admin-token,x-device-secret,x-access-secret,x-device-token,x-access-token",
     "access-control-max-age": "86400",
     "cache-control": "no-store",
     vary: "Origin",
@@ -171,9 +175,7 @@ export function corsHeaders(request) {
   if (
     origin &&
     (ORIGIN_ALLOW.has(origin) ||
-      /^https:\/\/([a-z0-9-]+\.)*cursor\.com$/i.test(origin) ||
-      /^https:\/\/([a-z0-9-]+\.)*github\.io$/i.test(origin) ||
-      /^https:\/\/([a-z0-9-]+\.)*apps\.grok\.bot$/i.test(origin))
+      /^https:\/\/([a-z0-9-]+\.)*cursor\.com$/i.test(origin))
   ) {
     headers["access-control-allow-origin"] = origin;
   }
