@@ -32,6 +32,22 @@ export async function rotateDeviceToken(id) {
 }
 
 /**
+ * First-time mint only. Returns null if another token already exists
+ * (lost race / concurrent redeem) — never overwrites an existing hash.
+ */
+export async function mintDeviceTokenIfAbsent(id) {
+  const token = mintDeviceToken();
+  const tokenHash = hashDeviceToken(token);
+  const rows = await sql(
+    `update users set token_hash = $2
+     where id = $1 and (token_hash is null or token_hash = '')
+     returning id`,
+    [id, tokenHash],
+  );
+  return rows.length ? token : null;
+}
+
+/**
  * Device APIs authenticate with a per-install token only (no shared app secret).
  * Tokens are issued by invite redeem.
  */

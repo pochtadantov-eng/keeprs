@@ -22,9 +22,10 @@ export async function GET(request) {
       });
     }
     const session = await readAdminSession(request);
+    // Do not advertise bootstrap state to anonymous callers.
     return json(request, {
       authenticated: !!session,
-      bootstrap: await bootstrapAllowed(),
+      bootstrap: false,
       via: session ? "session" : null,
     });
   } catch {
