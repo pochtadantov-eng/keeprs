@@ -2359,6 +2359,8 @@ async function accessRedeemKey() {
       blocked: "Устройство заблокировано",
       bad_code: "Неверный формат ключа",
       rate_limited: "Слишком много попыток, подождите",
+      device_token_required: "Это устройство уже активировано на другом клиенте",
+      bad_device_token: "Сессия устройства устарела — нужен новый ключ у владельца после сброса",
     };
     const msg = map[raw] || raw || "Не удалось применить ключ";
     if (statusEl) statusEl.textContent = msg;
