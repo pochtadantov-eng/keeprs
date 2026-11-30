@@ -1,4 +1,6 @@
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
@@ -7,6 +9,24 @@ let pool;
 let local;
 let migrated;
 
+async function migrationsDir() {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(process.cwd(), "migrations"),
+    join(here, "../../migrations"),
+    join(here, "../../../migrations"),
+  ];
+  for (const dir of candidates) {
+    try {
+      await access(dir);
+      return dir;
+    } catch {
+      /* next */
+    }
+  }
+  return null;
+}
+
 async function ensurePostgresMigrations(client) {
   await client.query(
     "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
@@ -14,13 +34,14 @@ async function ensurePostgresMigrations(client) {
   const done = new Set(
     (await client.query("select name from schema_migrations")).rows.map((r) => r.name),
   );
-  const files = (await readdir("migrations").catch(() => []))
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
+  const dir = await migrationsDir();
+  const files = dir
+    ? (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()
+    : [];
   for (const file of files.filter((f) => !done.has(f))) {
     await client.query("begin");
     try {
-      await client.query(await readFile(`migrations/${file}`, "utf8"));
+      await client.query(await readFile(join(dir, file), "utf8"));
       await client.query("insert into schema_migrations (name) values ($1)", [file]);
       await client.query("commit");
     } catch (error) {
@@ -28,6 +49,15 @@ async function ensurePostgresMigrations(client) {
       throw error;
     }
   }
+  // Hard safety net if migration files were missed but tables are incomplete.
+  await client.query(`
+    create table if not exists rate_limits (
+      key text primary key,
+      window_start timestamptz not null default now(),
+      hits integer not null default 0,
+      blocked_until timestamptz
+    )
+  `);
 }
 
 export async function sql(text, params = []) {
@@ -58,11 +88,12 @@ export async function sql(text, params = []) {
 
 async function startLocal() {
   const db = new PGlite();
-  const files = (await readdir("migrations").catch(() => []))
+  const dir = (await migrationsDir()) || "migrations";
+  const files = (await readdir(dir).catch(() => []))
     .filter((f) => f.endsWith(".sql"))
     .sort();
   for (const file of files) {
-    await db.exec(await readFile(`migrations/${file}`, "utf8"));
+    await db.exec(await readFile(join(dir, file), "utf8"));
   }
   return db;
 }
