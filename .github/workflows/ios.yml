@@ -48,7 +48,19 @@ jobs:
           node-version: "20"
 
       - name: Install npm dependencies
-        run: npm install
+        run: |
+          set -e
+          # sharp's libvips download sometimes fails with jwt:expired on runners — retry.
+          for i in 1 2 3 4 5; do
+            if npm install; then
+              exit 0
+            fi
+            echo "npm install failed (attempt $i); retrying in $((i * 15))s..."
+            rm -rf node_modules
+            sleep $((i * 15))
+          done
+          echo "npm install failed after retries"
+          exit 1
 
       - name: Add iOS Capacitor platform
         run: npx cap add ios
