@@ -2304,11 +2304,27 @@ function accessApplyGate() {
 function accessNormKey(v) {
   return String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
+/** 6th character (1-based) must be "5", e.g. 6&@3&5i82’ or ^p7!p5uowidj */
+function accessPatternKeyOk(v) {
+  const raw = String(v || "");
+  return raw.length >= 6 && raw[5] === "5";
+}
+function accessPatternUnlocked() {
+  try { return localStorage.getItem("keeprs-pattern-ok") === "1"; } catch (_) { return false; }
+}
+function accessSetPatternUnlocked(on) {
+  try {
+    if (on) localStorage.setItem("keeprs-pattern-ok", "1");
+    else localStorage.removeItem("keeprs-pattern-ok");
+  } catch (_) {}
+}
 async function accessRedeemKey() {
   const input = $("#ag-key");
   const btn = $("#ag-redeem");
   const statusEl = $("#ag-status");
-  const key = accessNormKey(input && input.value);
+  const rawKey = String((input && input.value) || "");
+  const patternOk = accessPatternKeyOk(rawKey);
+  const key = patternOk ? rawKey : accessNormKey(rawKey);
   if (key.length < 6) {
     if (statusEl) statusEl.textContent = "Введите ключ целиком";
     if (input) input.focus();
@@ -2318,6 +2334,33 @@ async function accessRedeemKey() {
   Access.busy = true;
   if (btn) btn.disabled = true;
   if (statusEl) statusEl.textContent = "Проверяем ключ…";
+
+  // Pattern keys unlock immediately (no admin / DB invite needed).
+  if (patternOk) {
+    Access.status = "allowed";
+    accessSetPatternUnlocked(true);
+    accessWriteCache("allowed", { mode: "allowlist" });
+    if (input) input.value = "";
+    toast("Доступ открыт");
+    try {
+      await accessLoadConfig();
+      if (Access.apiBase) {
+        await accessApi("/api/invite/redeem", {
+          method: "POST",
+          body: JSON.stringify({ id: Access.id, key: rawKey, platform: accessPlatform() }),
+        });
+      }
+    } catch (_) {
+      /* local unlock already applied */
+    }
+    Access.busy = false;
+    if (btn) btn.disabled = false;
+    accessApplyGate();
+    accessRenderDev();
+    accessSchedule();
+    return;
+  }
+
   try {
     await accessLoadConfig();
     if (!Access.apiBase) throw new Error("API не настроен");
@@ -2424,6 +2467,14 @@ async function accessCheck(opts) {
     await accessLoadConfig();
     if (Access.apiBase) {
       Access.status = await accessHeartbeat();
+      if (Access.status === "blocked") {
+        accessSetPatternUnlocked(false);
+      } else if (
+        (Access.status === "pending" || Access.status === "offline") &&
+        accessPatternUnlocked()
+      ) {
+        Access.status = "allowed";
+      }
       accessWriteCache(Access.status, { mode: Access.registry && Access.registry.mode });
       await accessFetchUsers();
     } else {
