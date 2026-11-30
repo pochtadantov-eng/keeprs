@@ -11,12 +11,18 @@ const SESSION_COOKIE = "keeprs_admin_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 function rpIdFrom(request) {
+  const fwd = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  const host = fwd.split(",")[0].trim().split(":")[0];
+  if (host) return host;
   return new URL(request.url).hostname;
 }
 
 function originFrom(request) {
-  const url = new URL(request.url);
-  return url.origin;
+  const proto = (request.headers.get("x-forwarded-proto") || "https").split(",")[0].trim();
+  const fwd = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  const host = fwd.split(",")[0].trim();
+  if (host) return `${proto}://${host}`;
+  return new URL(request.url).origin;
 }
 
 function randomId() {
@@ -102,7 +108,7 @@ export async function registrationOptions(request, userId) {
     rpName: "Keeprs Access",
     rpID,
     userName: userId,
-    userID: Buffer.from(userId, "utf8"),
+    userID: new TextEncoder().encode(userId),
     attestationType: "none",
     excludeCredentials: creds.map((c) => ({
       id: c.credential_id,
@@ -110,7 +116,7 @@ export async function registrationOptions(request, userId) {
     })),
     authenticatorSelection: {
       residentKey: "preferred",
-      userVerification: "required",
+      userVerification: "preferred",
     },
   });
   await saveChallenge(challengeKey, "register", options.challenge, userId);
@@ -126,7 +132,7 @@ export async function verifyRegistration(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: true,
+    requireUserVerification: false,
   });
   if (!verification.verified || !verification.registrationInfo) {
     return { ok: false, reason: "registration_failed" };
@@ -163,7 +169,7 @@ export async function authenticationOptions(request) {
       id: c.credential_id,
       transports: String(c.transports || "").split(",").filter(Boolean),
     })),
-    userVerification: "required",
+    userVerification: "preferred",
   });
   await saveChallenge(challengeKey, "login", options.challenge, "owner");
   return { ...options, challengeKey };
@@ -184,7 +190,7 @@ export async function verifyAuthentication(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: true,
+    requireUserVerification: false,
     credential: {
       id: cred.credential_id,
       publicKey: Buffer.from(cred.public_key, "base64url"),
