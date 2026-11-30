@@ -2035,6 +2035,7 @@ const ACCESS_LS_ID = "keeprs-user-id";
 const ACCESS_LS_TOKEN = "keeprs-access-gh-token";
 const ACCESS_LS_PIN = "keeprs-access-admin-pin";
 const ACCESS_LS_CACHE = "keeprs-access-cache";
+const ACCESS_LS_DEVICE_TOKEN = "keeprs-device-token";
 
 function accessNormId(v) {
   return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -2080,6 +2081,15 @@ function accessAdminPin() {
 }
 function accessSetAdminPin(p) {
   try { localStorage.setItem(ACCESS_LS_PIN, (p || "").trim()); } catch (_) {}
+}
+function accessDeviceToken() {
+  try { return (localStorage.getItem(ACCESS_LS_DEVICE_TOKEN) || "").trim(); } catch (_) { return ""; }
+}
+function accessSetDeviceToken(t) {
+  try {
+    if (t) localStorage.setItem(ACCESS_LS_DEVICE_TOKEN, String(t));
+    else localStorage.removeItem(ACCESS_LS_DEVICE_TOKEN);
+  } catch (_) {}
 }
 function accessPlatform() {
   if (window.Capacitor && window.Capacitor.getPlatform) {
@@ -2168,17 +2178,28 @@ async function accessApi(path, opts) {
   if (!Access.apiBase) throw new Error("API не настроен");
   const headers = Object.assign({ "content-type": "application/json" }, (opts && opts.headers) || {});
   if (Access.deviceSecret && !headers["x-device-secret"]) headers["x-device-secret"] = Access.deviceSecret;
+  const dt = accessDeviceToken();
+  if (dt && !headers["x-device-token"]) headers["x-device-token"] = dt;
   const res = await fetch(Access.apiBase + path, Object.assign({}, opts, { headers, cache: "no-store" }));
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message || data.error || ("API " + res.status));
+  if (data && data.deviceToken) accessSetDeviceToken(data.deviceToken);
+  if (!res.ok) {
+    if (data.error === "bad_device_token") accessSetDeviceToken("");
+    throw new Error(data.message || data.error || ("API " + res.status));
+  }
   return data;
 }
 async function accessHeartbeat() {
   if (!Access.deviceSecret) throw new Error("Нет deviceSecret в config");
-  const data = await accessApi("/api/heartbeat", {
-    method: "POST",
-    body: JSON.stringify({ id: Access.id, platform: accessPlatform() }),
-  });
+  let data;
+  try {
+    data = await accessApi("/api/heartbeat", {
+      method: "POST",
+      body: JSON.stringify({ id: Access.id, platform: accessPlatform() }),
+    });
+  } catch (e) {
+    throw e;
+  }
   Access.registry = {
     mode: data.mode || "open",
     users: Access.registry && Access.registry.users ? Access.registry.users : {},

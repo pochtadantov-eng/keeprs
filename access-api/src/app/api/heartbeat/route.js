@@ -1,4 +1,8 @@
 import {
+  authorizeDeviceIdentity,
+  ensureDeviceTokenAfterWrite,
+} from "../../../lib/devices";
+import {
   consumeDeviceBudget,
   corsHeaders,
   deviceAuthorized,
@@ -27,6 +31,12 @@ export async function POST(request) {
     }
     const budget = await consumeDeviceBudget(request, id, "heartbeat");
     if (!budget.ok) return json(request, { error: budget.reason }, 429);
+
+    const identity = await authorizeDeviceIdentity(request, id, { mintIfMissing: true });
+    if (!identity.ok) {
+      return json(request, { error: identity.reason }, 401);
+    }
+
     const platform = String(body.platform || "").slice(0, 40);
     const name = String(body.name || "").slice(0, 80);
 
@@ -45,6 +55,8 @@ export async function POST(request) {
       [id, name, platform],
     );
 
+    const deviceToken = await ensureDeviceTokenAfterWrite(id, identity);
+
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
     const mode = modeRow[0]?.value === "allowlist" ? "allowlist" : "open";
     const rows = await sql(
@@ -57,7 +69,7 @@ export async function POST(request) {
     else if (user?.status === "allowed") status = "allowed";
     else if (mode === "open") status = "allowed";
 
-    return json(request, {
+    const payload = {
       ok: true,
       id,
       status,
@@ -71,7 +83,9 @@ export async function POST(request) {
         lastSeen: user.last_seen,
         hits: user.hits,
       },
-    });
+    };
+    if (deviceToken) payload.deviceToken = deviceToken;
+    return json(request, payload);
   } catch {
     return serverError(request);
   }
