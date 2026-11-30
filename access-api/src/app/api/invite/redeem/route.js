@@ -1,7 +1,7 @@
 import {
   authorizeDeviceToken,
+  mintDeviceTokenIfAbsent,
   readUserTokenHash,
-  rotateDeviceToken,
 } from "../../../../lib/devices";
 import {
   consumeDeviceBudget,
@@ -57,7 +57,11 @@ export async function POST(request) {
 
     let deviceToken = null;
     if (!existingHash) {
-      deviceToken = await rotateDeviceToken(id);
+      deviceToken = await mintDeviceTokenIfAbsent(id);
+      if (!deviceToken) {
+        // Concurrent redeem already minted; require that token next time.
+        return json(request, { error: "device_token_required" }, 401);
+      }
     }
 
     const payload = {

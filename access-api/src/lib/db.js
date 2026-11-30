@@ -137,8 +137,8 @@ async function consumeAdminPinAttempt(request, ok) {
     return { ok: false, reason: "rate_limited" };
   }
 
-  // 3 failed attempts → 30 minute lockout. Success clears the window.
-  const windowMs = 30 * 60 * 1000;
+  // 3 failed attempts → 2 hour lockout. Success clears the window.
+  const windowMs = 2 * 60 * 60 * 1000;
   const freshWindow =
     !row || Date.now() - new Date(row.window_start).getTime() > windowMs;
   const hits = ok ? 0 : freshWindow ? 1 : (row.hits || 0) + 1;
@@ -150,7 +150,7 @@ async function consumeAdminPinAttempt(request, ok) {
      on conflict (key) do update set
        window_start = case
          when $2 = 0 then now()
-         when rate_limits.window_start < now() - interval '30 minutes' then now()
+         when rate_limits.window_start < now() - interval '2 hours' then now()
          else rate_limits.window_start
        end,
        hits = $2,
@@ -201,6 +201,8 @@ export async function consumeDeviceBudget(request, id, action) {
 export async function adminAuthorized(request) {
   const expected = process.env.ADMIN_PIN?.trim() ?? "";
   if (!expected) return { ok: false, reason: "admin_pin_unset" };
+  // Reject trivially short pins even if someone set one in secrets.
+  if (expected.length < 8) return { ok: false, reason: "admin_pin_unset" };
 
   const got =
     request.headers.get("x-admin-pin") ||
