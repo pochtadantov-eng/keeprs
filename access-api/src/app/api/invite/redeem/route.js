@@ -1,4 +1,8 @@
-import { rotateDeviceToken } from "../../../../lib/devices";
+import {
+  authorizeDeviceToken,
+  readUserTokenHash,
+  rotateDeviceToken,
+} from "../../../../lib/devices";
 import {
   consumeDeviceBudget,
   corsHeaders,
@@ -16,7 +20,8 @@ export async function OPTIONS(request) {
 
 /**
  * Public redeem: invite key + device id → allowlist entry + per-device token.
- * No shared DEVICE_SECRET.
+ * If this device id already has a token, the caller must present it — a valid
+ * invite alone must never mint a replacement token for someone else's install.
  */
 export async function POST(request) {
   try {
@@ -27,6 +32,14 @@ export async function POST(request) {
     }
     const budget = await consumeDeviceBudget(request, id, "redeem");
     if (!budget.ok) return json(request, { error: budget.reason }, 429);
+
+    const existingHash = await readUserTokenHash(id);
+    if (existingHash) {
+      const proof = await authorizeDeviceToken(request, id);
+      if (!proof.ok) {
+        return json(request, { error: proof.reason }, 401);
+      }
+    }
 
     const result = await redeemInvite({
       userId: id,
@@ -39,18 +52,23 @@ export async function POST(request) {
         result.reason === "blocked" ? 403 :
         result.reason === "bad_code" || result.reason === "bad_id" ? 400 :
         404;
-      return json(request, { error: result.reason, status: result.reason }, status);
+      return json(request, { error: result.reason }, status);
     }
 
-    const deviceToken = await rotateDeviceToken(id);
-    return json(request, {
+    let deviceToken = null;
+    if (!existingHash) {
+      deviceToken = await rotateDeviceToken(id);
+    }
+
+    const payload = {
       ok: true,
       id,
       status: result.status,
       already: !!result.already,
       user: result.user,
-      deviceToken,
-    });
+    };
+    if (deviceToken) payload.deviceToken = deviceToken;
+    return json(request, payload);
   } catch {
     return serverError(request);
   }
