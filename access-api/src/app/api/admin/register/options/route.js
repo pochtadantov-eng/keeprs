@@ -18,7 +18,11 @@ export async function POST(request) {
       return json(request, { error: auth.reason }, status);
     }
     return json(request, await registrationOptions(request, "owner"));
-  } catch {
-    return json(request, { error: "server" }, 500);
+  } catch (error) {
+    return json(
+      request,
+      { error: "server", detail: String(error?.message || error).slice(0, 160) },
+      500,
+    );
   }
 }

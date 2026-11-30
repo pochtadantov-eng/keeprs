@@ -81,6 +81,36 @@ export default function AdminPage() {
     if (authenticated) loadUsers();
   }, [authenticated, loadUsers]);
 
+  const pinError = (data, status) => {
+    if (data?.error === "rate_limited") return "Слишком много попыток, подождите";
+    if (data?.error === "unauthorized") return "Неверный PIN";
+    if (data?.error === "admin_pin_unset") return "ADMIN_PIN не задан в секретах приложения";
+    if (data?.error === "sign_in_required") return "Сначала откройте приложение под своим Cursor-аккаунтом";
+    if (data?.detail) return `${data.error || "server"}: ${data.detail}`;
+    return data?.error || status || "Ошибка";
+  };
+
+  const loginWithPin = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/login/pin", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(pinError(data, res.status));
+      setAuthenticated(true);
+      setBootstrap(false);
+      showToast("Вход выполнен");
+      await loadUsers();
+    } catch (e) {
+      setError(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
   const setupPasskey = async () => {
     setBusy(true);
     setError("");
@@ -90,21 +120,16 @@ export default function AdminPage() {
         headers: { "content-type": "application/json", "x-admin-pin": pin },
       });
       const data = await res.json();
-      if (!res.ok) {
-        const msg =
-          data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" :
-          data.error === "unauthorized" ? "Неверный PIN" :
-          data.error || res.status;
-        throw new Error(msg);
-      }
-      const response = await startRegistration({ optionsJSON: data });
+      if (!res.ok) throw new Error(pinError(data, res.status));
+      const { challengeKey, ...optionsJSON } = data;
+      const response = await startRegistration({ optionsJSON });
       const verify = await fetch("/api/admin/register/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeKey: data.challengeKey, response }),
+        body: JSON.stringify({ challengeKey, response }),
       });
       const out = await verify.json().catch(() => ({}));
-      if (!verify.ok) throw new Error(out.error || verify.status);
+      if (!verify.ok) throw new Error(out.detail || out.error || verify.status);
       setAuthenticated(true);
       setBootstrap(false);
       showToast("Passkey добавлен");
@@ -121,15 +146,16 @@ export default function AdminPage() {
     try {
       const res = await fetch("/api/admin/login/options", { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.status);
-      const response = await startAuthentication({ optionsJSON: data });
+      if (!res.ok) throw new Error(data.detail || data.error || res.status);
+      const { challengeKey, ...optionsJSON } = data;
+      const response = await startAuthentication({ optionsJSON });
       const verify = await fetch("/api/admin/login/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeKey: data.challengeKey, response }),
+        body: JSON.stringify({ challengeKey, response }),
       });
       const out = await verify.json().catch(() => ({}));
-      if (!verify.ok) throw new Error(out.error || verify.status);
+      if (!verify.ok) throw new Error(out.detail || out.error || verify.status);
       setAuthenticated(true);
       showToast("Вход выполнен");
       await loadUsers();
@@ -282,33 +308,34 @@ export default function AdminPage() {
 
       {!authenticated ? (
         <section style={card}>
-          <h2 style={h2}>{bootstrap ? "Первичная настройка" : "Вход в админку"}</h2>
-          {bootstrap ? (
-            <>
-              <input
-                type="password"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                placeholder="ADMIN_PIN"
-                style={input}
-              />
-              <p style={hint}>Один раз подтвердите ADMIN_PIN и привяжите passkey к вашему устройству.</p>
-              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                <button type="button" onClick={setupPasskey} style={btn} disabled={busy || !pin}>
-                  Привязать устройство
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p style={hint}>Войдите через passkey. После входа откроется список пользователей.</p>
-              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                <button type="button" onClick={loginPasskey} style={btn} disabled={busy}>
-                  Войти через passkey
-                </button>
-              </div>
-            </>
-          )}
+          <h2 style={h2}>Вход в админку</h2>
+          <input
+            type="password"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            placeholder="ADMIN_PIN"
+            style={input}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && pin) loginWithPin();
+            }}
+          />
+          <p style={hint}>
+            Введите PIN из секретов приложения и нажмите «Войти». Passkey необязателен.
+          </p>
+          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            <button type="button" onClick={loginWithPin} style={btn} disabled={busy || !pin}>
+              Войти
+            </button>
+            {!bootstrap ? (
+              <button type="button" onClick={loginPasskey} style={btnSecondary} disabled={busy}>
+                Войти через passkey
+              </button>
+            ) : (
+              <button type="button" onClick={setupPasskey} style={btnSecondary} disabled={busy || !pin}>
+                Привязать passkey
+              </button>
+            )}
+          </div>
           {error ? <p style={{ ...hint, color: "#ff4766" }}>{error}</p> : null}
         </section>
       ) : (
