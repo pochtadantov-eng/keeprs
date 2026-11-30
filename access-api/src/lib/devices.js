@@ -32,40 +32,21 @@ export async function rotateDeviceToken(id) {
 }
 
 /**
- * Device must present DEVICE_SECRET (caller checks) plus a per-device token
- * once one has been issued. First contact may mint a token.
+ * Device APIs authenticate with a per-install token only (no shared app secret).
+ * Tokens are issued by invite redeem.
  */
-export async function authorizeDeviceIdentity(request, id, { mintIfMissing = true } = {}) {
+export async function authorizeDeviceToken(request, id) {
   const presented = (
     request.headers.get("x-device-token") ||
     request.headers.get("x-access-token") ||
     ""
   ).trim();
+  if (!presented) return { ok: false, reason: "device_token_required" };
+
   const storedHash = await readUserTokenHash(id);
-
-  if (storedHash) {
-    if (!presented || !timingSafeEqualStr(hashDeviceToken(presented), storedHash)) {
-      return { ok: false, reason: "bad_device_token" };
-    }
-    return { ok: true, deviceToken: null, minted: false };
+  if (!storedHash) return { ok: false, reason: "device_token_required" };
+  if (!timingSafeEqualStr(hashDeviceToken(presented), storedHash)) {
+    return { ok: false, reason: "bad_device_token" };
   }
-
-  if (!mintIfMissing) {
-    return { ok: false, reason: "device_token_required" };
-  }
-
-  // No row yet or no token: mint after ensuring the user row exists.
-  const exists = await sql("select id from users where id = $1 limit 1", [id]);
-  if (!exists[0]) {
-    return { ok: true, deviceToken: null, minted: false, needsUserRow: true };
-  }
-  const deviceToken = await rotateDeviceToken(id);
-  return { ok: true, deviceToken, minted: true };
-}
-
-export async function ensureDeviceTokenAfterWrite(id, previousAuth) {
-  if (previousAuth?.deviceToken) return previousAuth.deviceToken;
-  const hash = await readUserTokenHash(id);
-  if (hash) return null;
-  return rotateDeviceToken(id);
+  return { ok: true };
 }

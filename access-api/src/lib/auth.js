@@ -5,7 +5,12 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
+import { getIdentity as getCursorIdentity } from "../../cursor/identity.js";
 import { json, serverError, sql } from "./db";
+
+export async function getIdentity(request) {
+  return getCursorIdentity(request);
+}
 
 const SESSION_COOKIE = "keeprs_admin_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -116,7 +121,7 @@ export async function registrationOptions(request, userId) {
     })),
     authenticatorSelection: {
       residentKey: "preferred",
-      userVerification: "preferred",
+      userVerification: "required",
     },
   });
   await saveChallenge(challengeKey, "register", options.challenge, userId);
@@ -132,7 +137,7 @@ export async function verifyRegistration(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: false,
+    requireUserVerification: true,
   });
   if (!verification.verified || !verification.registrationInfo) {
     return { ok: false, reason: "registration_failed" };
@@ -169,7 +174,7 @@ export async function authenticationOptions(request) {
       id: c.credential_id,
       transports: String(c.transports || "").split(",").filter(Boolean),
     })),
-    userVerification: "preferred",
+    userVerification: "required",
   });
   await saveChallenge(challengeKey, "login", options.challenge, "owner");
   return { ...options, challengeKey };
@@ -190,7 +195,7 @@ export async function verifyAuthentication(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: false,
+    requireUserVerification: true,
     credential: {
       id: cred.credential_id,
       publicKey: Buffer.from(cred.public_key, "base64url"),
@@ -228,6 +233,20 @@ export async function logoutAdminSession(request) {
 export async function bootstrapAllowed() {
   const rows = await sql("select count(*)::int as n from admin_credentials");
   return Number(rows[0]?.n || 0) === 0;
+}
+
+/**
+ * Admin APIs: require the signed-in Cursor viewer (private/team app),
+ * or a local passkey/PIN session as fallback for development.
+ */
+export async function requireAdminAccess(request) {
+  const identity = await getCursorIdentity(request);
+  if (identity.verified) {
+    return { ok: true, via: identity.simulated ? "cursor-dev" : "cursor", identity };
+  }
+  const session = await requireAdminSession(request);
+  if (session.ok) return { ...session, via: "session" };
+  return { ok: false, response: json(request, { error: "unauthorized" }, 401) };
 }
 
 export function authServerError(request) {

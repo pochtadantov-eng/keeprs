@@ -2061,7 +2061,6 @@ const Access = {
   registry: null,
   users: [],
   apiBase: "",
-  deviceSecret: "",
   sha: null,
   timer: null,
   busy: false,
@@ -2122,7 +2121,6 @@ async function accessLoadConfig() {
     if (!res.ok) return;
     const cfg = await res.json();
     Access.apiBase = String(cfg.apiBase || "").replace(/\/$/, "");
-    Access.deviceSecret = String(cfg.deviceSecret || "").trim();
   } catch (_) {}
 }
 async function accessFetchRegistry() {
@@ -2177,20 +2175,24 @@ async function accessSaveRegistry(message) {
 async function accessApi(path, opts) {
   if (!Access.apiBase) throw new Error("API не настроен");
   const headers = Object.assign({ "content-type": "application/json" }, (opts && opts.headers) || {});
-  if (Access.deviceSecret && !headers["x-device-secret"]) headers["x-device-secret"] = Access.deviceSecret;
   const dt = accessDeviceToken();
   if (dt && !headers["x-device-token"]) headers["x-device-token"] = dt;
   const res = await fetch(Access.apiBase + path, Object.assign({}, opts, { headers, cache: "no-store" }));
   const data = await res.json().catch(() => ({}));
   if (data && data.deviceToken) accessSetDeviceToken(data.deviceToken);
   if (!res.ok) {
-    if (data.error === "bad_device_token") accessSetDeviceToken("");
+    if (data.error === "bad_device_token" || data.error === "device_token_required") {
+      if (data.error === "bad_device_token") accessSetDeviceToken("");
+    }
     throw new Error(data.message || data.error || ("API " + res.status));
   }
   return data;
 }
 async function accessHeartbeat() {
-  if (!Access.deviceSecret) throw new Error("Нет deviceSecret в config");
+  if (!accessDeviceToken()) {
+    Access.registry = Access.registry || { mode: "allowlist", users: {} };
+    return "pending";
+  }
   let data;
   try {
     data = await accessApi("/api/heartbeat", {
@@ -2198,6 +2200,11 @@ async function accessHeartbeat() {
       body: JSON.stringify({ id: Access.id, platform: accessPlatform() }),
     });
   } catch (e) {
+    const msg = String(e && e.message || "");
+    if (msg === "device_token_required" || msg === "bad_device_token" || msg === "unknown_device") {
+      accessSetDeviceToken("");
+      return "pending";
+    }
     throw e;
   }
   Access.registry = {
