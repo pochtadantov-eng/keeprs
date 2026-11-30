@@ -1866,6 +1866,69 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
     <div class="sh-body sh-scroll"><div class="set-list" id="set-list"></div></div>
   </section>
 </div>
+<div class="sheet-layer" id="sh-admin" aria-hidden="true">
+  <div class="sh-scrim" data-close></div>
+  <section class="psheet">
+    <div class="sh-head left-title"><h3>Админ-панель</h3><span class="r"><button class="sh-btn" data-close aria-label="Закрыть" data-x></button></span></div>
+    <div class="sh-body sh-scroll">
+      <div id="admin-lock">
+        <p class="dev-hint" id="admin-lock-hint">Введите код владельца, чтобы открыть панель.</p>
+        <label class="dev-field">
+          <input id="admin-pin-input" type="password" placeholder="Код" autocomplete="off" spellcheck="false" aria-label="Код админки" />
+        </label>
+        <div id="admin-setup-wrap" style="display:none">
+          <p class="dev-hint">Придумайте свой код для входа в админку (потом сможете сменить).</p>
+          <label class="dev-field">
+            <input id="admin-new-pin" type="password" placeholder="Новый код" autocomplete="off" spellcheck="false" aria-label="Новый код" />
+          </label>
+          <label class="dev-field">
+            <input id="admin-new-pin2" type="password" placeholder="Повтор нового кода" autocomplete="off" spellcheck="false" aria-label="Повтор кода" />
+          </label>
+        </div>
+        <div class="dev-btn-row" style="margin-bottom:10px">
+          <button class="btn-big primary" id="admin-unlock-btn" type="button">Войти</button>
+        </div>
+        <p class="dev-live" id="admin-lock-status"></p>
+      </div>
+      <div id="admin-panel" style="display:none">
+        <div class="dev-sect">
+          <div class="dev-ttl">Ключи доступа</div>
+          <p class="dev-hint">Создай ключ и отправь человеку. Только эти ключи открывают приложение.</p>
+          <div class="dev-btn-row" style="margin-bottom:10px">
+            <button class="btn-big primary" id="admin-key-one" type="button">Ключ на 1 вход</button>
+            <button class="btn-big secondary" id="admin-key-ten" type="button">Ключ на 10 входов</button>
+          </div>
+          <div class="dev-access-id" id="admin-last-key" style="display:none;letter-spacing:.12em;user-select:all"></div>
+          <div class="dev-btn-row" id="admin-last-key-actions" style="display:none;margin-bottom:10px">
+            <button class="btn-big primary" id="admin-copy-key" type="button">Скопировать ключ</button>
+          </div>
+          <div id="admin-invite-list"></div>
+        </div>
+        <div class="dev-sect">
+          <div class="dev-ttl">Пользователи</div>
+          <p class="dev-hint">Можно заблокировать устройство — приложение снова закроется.</p>
+          <div class="dev-btn-row" style="margin-bottom:10px">
+            <button class="btn-big secondary" id="admin-refresh-users" type="button">Обновить список</button>
+          </div>
+          <div id="admin-user-list"></div>
+        </div>
+        <div class="dev-sect">
+          <div class="dev-ttl">Сменить код</div>
+          <label class="dev-field">
+            <input id="admin-change-new" type="password" placeholder="Новый код" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="dev-field">
+            <input id="admin-change-new2" type="password" placeholder="Повтор" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="dev-btn-row">
+            <button class="btn-big primary" id="admin-change-btn" type="button">Сохранить код</button>
+            <button class="btn-big secondary" id="admin-logout-btn" type="button">Выйти</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
 <div class="sheet-layer" id="sh-battery" aria-hidden="true">
   <div class="sh-scrim" data-close></div>
   <section class="psheet">
@@ -4204,10 +4267,304 @@ $("#w-list").addEventListener("click", e => {
 $("#wallet-pill").addEventListener("click", () => { renderWallets(); openPageSheet("sh-wallets"); });
 renderWallets();
 
+/* ===== In-app admin panel (Settings → Админ-панель) ===== */
+const AdminUI = {
+  unlocked: false,
+  configured: false,
+  lastKey: "",
+  invites: [],
+};
+
+async function adminApi(path, opts) {
+  await accessLoadConfig();
+  if (!Access.apiBase) throw new Error("API не настроен");
+  const headers = Object.assign(
+    { "content-type": "application/json" },
+    (opts && opts.headers) || {},
+  );
+  const pin = accessAdminPin();
+  if (pin && !headers["x-admin-pin"]) headers["x-admin-pin"] = pin;
+  const res = await fetch(Access.apiBase + path, Object.assign({}, opts, { headers, cache: "no-store" }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("API " + res.status));
+  return data;
+}
+
+function adminShowLock(msg) {
+  AdminUI.unlocked = false;
+  $("#admin-lock").style.display = "";
+  $("#admin-panel").style.display = "none";
+  if (msg) $("#admin-lock-status").textContent = msg;
+}
+
+function adminShowPanel() {
+  AdminUI.unlocked = true;
+  $("#admin-lock").style.display = "none";
+  $("#admin-panel").style.display = "";
+  $("#admin-lock-status").textContent = "";
+}
+
+async function openAdminPanel() {
+  adminShowLock("");
+  $("#admin-pin-input").value = "";
+  $("#admin-new-pin").value = "";
+  $("#admin-new-pin2").value = "";
+  openPageSheet("sh-admin");
+  try {
+    await accessLoadConfig();
+    const st = await fetch(Access.apiBase + "/api/owner/status", { cache: "no-store" }).then((r) => r.json());
+    AdminUI.configured = !!st.configured;
+    const wrap = $("#admin-setup-wrap");
+    const hint = $("#admin-lock-hint");
+    if (!AdminUI.configured) {
+      wrap.style.display = "";
+      hint.textContent = st.hasMaster
+        ? "Первый вход: введите ADMIN_PIN из Secrets Cursor и сразу задайте свой код админки."
+        : "Задайте свой код админки (секретов пока нет — после publish нужен ADMIN_PIN).";
+      $("#admin-unlock-btn").textContent = "Создать код и войти";
+      $("#admin-pin-input").placeholder = st.hasMaster ? "ADMIN_PIN из Secrets" : "Временный код";
+    } else {
+      wrap.style.display = "none";
+      hint.textContent = "Введите код владельца, чтобы открыть панель.";
+      $("#admin-unlock-btn").textContent = "Войти";
+      $("#admin-pin-input").placeholder = "Код";
+      if (accessAdminPin()) {
+        try {
+          await adminApi("/api/owner/unlock", {
+            method: "POST",
+            body: JSON.stringify({ pin: accessAdminPin() }),
+          });
+          adminShowPanel();
+          await adminRefreshAll();
+          return;
+        } catch (_) { /* need re-enter */ }
+      }
+    }
+  } catch (e) {
+    $("#admin-lock-status").textContent = e.message || "Нет связи с API";
+  }
+}
+
+async function adminUnlock() {
+  const pin = ($("#admin-pin-input").value || "").trim();
+  const status = $("#admin-lock-status");
+  status.textContent = "Проверяем…";
+  try {
+    if (!AdminUI.configured) {
+      const a = ($("#admin-new-pin").value || "").trim();
+      const b = ($("#admin-new-pin2").value || "").trim();
+      if (a.length < 4) throw new Error("Новый код слишком короткий");
+      if (a !== b) throw new Error("Коды не совпадают");
+      await adminApi("/api/owner/setup", {
+        method: "POST",
+        body: JSON.stringify({ pin, newPin: a }),
+      });
+      accessSetAdminPin(a);
+      AdminUI.configured = true;
+      toast("Код сохранён");
+    } else {
+      await adminApi("/api/owner/unlock", {
+        method: "POST",
+        body: JSON.stringify({ pin }),
+      });
+      accessSetAdminPin(pin);
+    }
+    $("#admin-pin-input").value = "";
+    $("#admin-new-pin").value = "";
+    $("#admin-new-pin2").value = "";
+    adminShowPanel();
+    await adminRefreshAll();
+  } catch (e) {
+    const map = {
+      unauthorized: "Неверный код",
+      rate_limited: "Слишком много попыток",
+      admin_pin_unset: "ADMIN_PIN не задан в Secrets",
+      already_configured: "Код уже задан — просто войдите",
+      bad_pin: "Короткий код",
+      bad_new_pin: "Новый код не подходит",
+    };
+    status.textContent = map[e.message] || e.message || "Ошибка";
+  }
+}
+
+function adminRenderInvites() {
+  const list = $("#admin-invite-list");
+  if (!list) return;
+  const rows = AdminUI.invites || [];
+  if (!rows.length) {
+    list.innerHTML = '<p class="dev-hint">Ключей пока нет.</p>';
+    return;
+  }
+  list.innerHTML = rows.map((inv) => {
+    const code = String(inv.code || "").replace(/[<>&]/g, "");
+    const state = inv.state || "active";
+    const uses = inv.maxUses == null ? (inv.uses || 0) + " / ∞" : (inv.uses || 0) + " / " + inv.maxUses;
+    const cls = state === "active" ? "st-ok" : "st-bad";
+    const label = state === "active" ? "активен" : state === "revoked" ? "отозван" : state === "exhausted" ? "израсходован" : state;
+    return `<div class="dev-user-row" data-invite-id="${String(inv.id || "").replace(/"/g, "")}" data-invite-code="${code}">
+      <div><div class="uid">${code}</div>
+      <div class="meta"><span class="${cls}">${label}</span> · ${uses}</div></div>
+      <div class="dev-user-actions">
+        <button type="button" class="ok" data-admin-inv="copy">Копир.</button>
+        ${state === "active" ? '<button type="button" class="bad" data-admin-inv="revoke">Отозвать</button>' : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function adminRenderUsers() {
+  const list = $("#admin-user-list");
+  if (!list) return;
+  const rows = (Access.users || []).slice();
+  if (!rows.length) {
+    list.innerHTML = '<p class="dev-hint">Пока никого нет.</p>';
+    return;
+  }
+  list.innerHTML = rows.map((u) => {
+    const id = u.id;
+    const stt = u.status || "pending";
+    const ok = stt === "allowed";
+    const bad = stt === "blocked";
+    const label = ok ? "разрешён" : bad ? "блок" : "ожидание";
+    const cls = ok ? "st-ok" : bad ? "st-bad" : "st-ok";
+    return `<div class="dev-user-row" data-id="${id}">
+      <div><div class="uid">${id}${id === Access.id ? " · вы" : ""}</div>
+      <div class="meta"><span class="${cls}">${label}</span></div></div>
+      <div class="dev-user-actions">
+        <button type="button" class="ok" data-admin-user="allow">✓</button>
+        <button type="button" class="bad" data-admin-user="block">✕</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function adminShowLastKey(code) {
+  AdminUI.lastKey = code || "";
+  const box = $("#admin-last-key");
+  const actions = $("#admin-last-key-actions");
+  if (!code) {
+    box.style.display = "none";
+    actions.style.display = "none";
+    return;
+  }
+  box.style.display = "";
+  actions.style.display = "";
+  box.textContent = code;
+}
+
+async function adminRefreshAll() {
+  try {
+    const inv = await adminApi("/api/invites", {});
+    AdminUI.invites = inv.invites || [];
+  } catch (_) {
+    AdminUI.invites = AdminUI.invites || [];
+  }
+  adminRenderInvites();
+  try {
+    await accessFetchUsers();
+  } catch (_) {}
+  adminRenderUsers();
+}
+
+async function adminCreateKey(maxUses) {
+  const data = await adminApi("/api/invites", {
+    method: "POST",
+    body: JSON.stringify({ maxUses, label: "app" }),
+  });
+  const code = data.invite && data.invite.code;
+  if (!code) throw new Error("Пустой ответ");
+  adminShowLastKey(code);
+  await adminRefreshAll();
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(code);
+  } catch (_) {}
+  toast("Ключ создан");
+  return code;
+}
+
+$("#admin-unlock-btn").addEventListener("click", () => adminUnlock());
+$("#admin-pin-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); adminUnlock(); }
+});
+$("#admin-key-one").addEventListener("click", async () => {
+  try { await adminCreateKey(1); } catch (e) { toast(e.message || "Ошибка"); }
+});
+$("#admin-key-ten").addEventListener("click", async () => {
+  try { await adminCreateKey(10); } catch (e) { toast(e.message || "Ошибка"); }
+});
+$("#admin-copy-key").addEventListener("click", async () => {
+  if (!AdminUI.lastKey) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(AdminUI.lastKey);
+    toast("Скопировано");
+  } catch (_) { toast(AdminUI.lastKey); }
+});
+$("#admin-refresh-users").addEventListener("click", async () => {
+  try { await adminRefreshAll(); toast("Обновлено"); } catch (e) { toast(e.message || "Ошибка"); }
+});
+$("#admin-invite-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-admin-inv]");
+  if (!btn) return;
+  const row = btn.closest("[data-invite-id]");
+  if (!row) return;
+  if (btn.dataset.adminInv === "copy") {
+    const code = row.dataset.inviteCode || "";
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(code);
+      toast("Скопировано");
+    } catch (_) { toast(code); }
+    return;
+  }
+  if (btn.dataset.adminInv === "revoke") {
+    try {
+      await adminApi("/api/invites", {
+        method: "POST",
+        body: JSON.stringify({ action: "revoke", id: row.dataset.inviteId }),
+      });
+      toast("Ключ отозван");
+      await adminRefreshAll();
+    } catch (err) { toast(err.message || "Ошибка"); }
+  }
+});
+$("#admin-user-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-admin-user]");
+  if (!btn) return;
+  const row = btn.closest("[data-id]");
+  if (!row) return;
+  const status = btn.dataset.adminUser === "allow" ? "allowed" : "blocked";
+  try {
+    await accessSetUser(row.dataset.id, status);
+    await adminRefreshAll();
+    toast(status === "allowed" ? "Разрешён" : "Заблокирован");
+  } catch (err) { toast(err.message || "Ошибка"); }
+});
+$("#admin-change-btn").addEventListener("click", async () => {
+  const a = ($("#admin-change-new").value || "").trim();
+  const b = ($("#admin-change-new2").value || "").trim();
+  if (a.length < 4) { toast("Код слишком короткий"); return; }
+  if (a !== b) { toast("Коды не совпадают"); return; }
+  try {
+    await adminApi("/api/owner/change-pin", {
+      method: "POST",
+      body: JSON.stringify({ pin: accessAdminPin(), newPin: a }),
+    });
+    accessSetAdminPin(a);
+    $("#admin-change-new").value = "";
+    $("#admin-change-new2").value = "";
+    toast("Код изменён");
+  } catch (e) { toast(e.message || "Не удалось сменить"); }
+});
+$("#admin-logout-btn").addEventListener("click", () => {
+  accessSetAdminPin("");
+  adminShowLock("Вышли из админки");
+  toast("Вышли");
+});
+
 let setCurrency = "USD";
 try { setCurrency = localStorage.getItem("keeprs-ccy") || "USD"; } catch (_) {}
 function renderSettings() {
   $("#set-list").innerHTML = [
+    ["admin", "Админ-панель", "Коды и доступ"],
     ["ccy", "Валюта", setCurrency],
     ["lang", "Язык", "Русский"],
     ["notif", "Уведомления", "Вкл"],
@@ -4218,7 +4575,10 @@ function renderSettings() {
 }
 $("#set-list").addEventListener("click", e => {
   const b = e.target.closest(".set-row"); if (!b) return;
-  if (b.dataset.id === "ccy") {
+  if (b.dataset.id === "admin") {
+    closePageSheet();
+    openAdminPanel();
+  } else if (b.dataset.id === "ccy") {
     setCurrency = setCurrency === "USD" ? "RUB" : "USD";
     try { localStorage.setItem("keeprs-ccy", setCurrency); } catch (_) {}
     altBalance = setCurrency === "RUB";
