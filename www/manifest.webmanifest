@@ -1,7 +1,7 @@
 {
-  "name": "Tonkeeper",
-  "short_name": "Tonkeeper",
-  "description": "Крипто-кошелёк на TON",
+  "name": "Keeper",
+  "short_name": "Keeper",
+  "description": "Крипто-кошелёк Keeper",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
