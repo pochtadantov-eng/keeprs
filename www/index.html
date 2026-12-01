@@ -1173,34 +1173,48 @@ html.cap.kb-on .sf-body .cta-row { padding-bottom: 0; }
 }
 .hero-sub { min-height: 28px; display: flex; align-items: center; justify-content: center; }
 .hero-sub .updating, .hero-sub .address-row { transition: opacity .28s ease; }
-.bat-hero { display:flex; flex-direction:column; align-items:center; text-align:center; padding: 4px 24px 8px; }
+.bat-hero { display:flex; flex-direction:column; align-items:center; text-align:center; padding: 2px 28px 6px; }
 .bat-hero .bat-ico {
-  width: 64px; height: 64px; border-radius: 18px; background: #1A2330;
-  display:flex; align-items:center; justify-content:center; margin-bottom: 14px;
+  width: 56px; height: 88px; background: transparent;
+  display:flex; align-items:center; justify-content:center; margin-bottom: 10px;
 }
-.bat-hero h4 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
-.bat-hero p { margin: 8px 0 0; font-size: 14px; line-height: 20px; color: var(--fg-dim); max-width: 280px; }
-.bat-hero a { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 550; display:inline-block; margin-top: 10px; }
+.bat-hero .bat-ico img { width: 42px; height: 68px; display:block; }
+.bat-hero h4 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.015em; }
+.bat-hero p { margin: 10px 0 0; font-size: 15px; line-height: 21px; color: var(--fg-dim); max-width: 300px; font-weight: 450; }
+.bat-hero a { color: var(--accent); text-decoration: none; font-size: 15px; font-weight: 550; display:inline-block; margin-top: 12px; }
 .bat-save {
-  margin: 16px 20px 8px; padding: 14px 16px; border-radius: 16px; background: var(--surface);
-  display:flex; gap: 12px; align-items:center; text-align:left;
+  margin: 18px 20px 10px; padding: 14px 14px; border-radius: 18px; background: var(--surface);
+  display:flex; gap: 14px; align-items:center; text-align:left;
 }
-.bat-save .ic { width: 40px; height: 40px; border-radius: 12px; background:#1E3A5F; color:#3C95FA; display:flex; align-items:center; justify-content:center; flex:none; }
-.bat-save .t { font-size: 15px; font-weight: 600; }
-.bat-save .s { font-size: 13px; color: var(--fg-dim); margin-top: 2px; }
-.bat-plans { display:grid; gap: 8px; padding: 8px 20px 12px; }
+.bat-save .ic { width: 44px; height: 44px; border-radius: 12px; overflow:hidden; flex:none; }
+.bat-save .ic img { width: 100%; height: 100%; display:block; }
+.bat-save .t { font-size: 15px; font-weight: 600; line-height: 20px; }
+.bat-save .s { font-size: 13px; color: var(--fg-dim); margin-top: 2px; line-height: 18px; }
+.bat-plans {
+  margin: 6px 20px 8px; padding: 4px 0; border-radius: 18px; background: var(--surface);
+  display:grid; gap: 0; overflow: hidden;
+}
 .bat-plan {
-  display:flex; align-items:center; gap: 12px; width:100%; padding: 14px 16px; border:none; border-radius: 16px;
-  background: var(--surface); color: var(--fg); text-align:left; font:inherit;
+  position: relative;
+  display:flex; align-items:center; gap: 14px; width:100%; padding: 14px 16px; border:none; border-radius: 0;
+  background: transparent; color: var(--fg); text-align:left; font:inherit;
 }
-.bat-plan.on { outline: 1.5px solid var(--accent); background: #1A2738; }
-.bat-plan .bic { width: 36px; height: 36px; border-radius: 10px; background:#1E3A5F; color:#3C95FA; display:flex; align-items:center; justify-content:center; flex:none; }
+.bat-plan + .bat-plan::before {
+  content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .34px; background: var(--divider);
+}
+.bat-plan .bic { width: 28px; height: 44px; background: transparent; display:flex; align-items:center; justify-content:center; flex:none; }
+.bat-plan .bic img { width: 22px; height: 36px; display:block; }
 .bat-plan .tx { flex:1; min-width:0; }
-.bat-plan .price { font-size: 17px; font-weight: 650; display:flex; align-items:center; gap: 8px; }
-.bat-plan .best { font-size: 10px; font-weight: 700; letter-spacing: .02em; background:#3C95FA; color:#fff; padding: 3px 7px; border-radius: 999px; }
-.bat-plan .chg { font-size: 13px; color: var(--fg-dim); margin-top: 2px; }
-.bat-plan .chk { color: var(--accent); font-size: 18px; width: 22px; text-align:center; flex:none; }
-.bat-extra { display:flex; justify-content:space-between; padding: 4px 24px 8px; }
+.bat-plan .price { font-size: 17px; font-weight: 650; display:flex; align-items:center; gap: 8px; line-height: 22px; }
+.bat-plan .best {
+  font-size: 10px; font-weight: 700; letter-spacing: .02em;
+  background: rgba(60,149,250,.18); color: #6EB6FF; padding: 3px 7px; border-radius: 6px;
+}
+.bat-plan .chg { font-size: 13px; color: var(--fg-dim); margin-top: 2px; line-height: 18px; }
+.bat-plan .chk { width: 24px; height: 24px; flex:none; display:flex; align-items:center; justify-content:center; }
+.bat-plan .chk img { width: 22px; height: 22px; display:none; }
+.bat-plan.on .chk img { display:block; }
+.bat-extra { display:flex; justify-content:space-between; padding: 6px 24px 4px; }
 .bat-extra button { background:none; border:none; color: var(--accent); font:inherit; font-size: 14px; font-weight: 550; padding: 8px 0; }
 .set-foot { text-align:center; padding: 18px 20px 28px; color: var(--fg-dim); }
 .set-foot .brand { color: var(--fg); font-weight: 650; font-size: 16px; margin-top: 8px; }
@@ -1930,21 +1944,31 @@ html:not(.cap) .psheet { bottom: var(--kb, 0px); }
     <div class="sh-head"><span></span><h3></h3><span class="r"><button class="sh-btn" data-close aria-label="Закрыть" data-x></button></span></div>
     <div class="sh-body sh-scroll">
       <div class="bat-hero">
-        <div class="bat-ico" aria-hidden="true">
-          <svg viewBox="0 0 64 106" width="28" height="44" fill="currentColor"><path d="M18 103.7C15.1 103.5 11.5 102.8 10.8 102.4C9.4 102 6.2 99.4 5.5 98.4C2.2 93 2 88.2 2 57.5S2.2 22 3.6 19.8C8 13.2 11.4 11.8 18.6 11.2C22 11 22 10.9 22 10.1C22 8.2 24.6 4.7 26.8 3.6C30.9 1.6 33.1 1.6 37.2 3.6C39.4 4.7 42 8.2 42 10.1C42 10.9 42 11 45.4 11.2C52.6 11.8 56 13.2 58.4 16.5C61.8 22 62 26.8 62 57.5S61.8 93 60.4 95.2C57.8 99.4 54.6 102 54.1 102C49.1 103.5 21.2 104 18 103.7Z" fill="#232F3E"/><path d="M28 74.9C28.5 71.1 29.6 64.3 29.1 63.8C28.5 63.2 24.4 62.2 18.4 60.9C17.8 59.3 21.5 55 26.6 49C33.8 40.3 34.8 39.2 36 39.2H37V40.5C36.8 42.6 35.5 50.8 35.6 51.4C35.8 52 37.1 52.6 39.6 53.1C45.3 54.2 47 55.8 45.2 58.3C40.2 64.5 35.9 69.5 29 76.2H28V74.9Z" fill="#3C95FA"/></svg>
-        </div>
+        <div class="bat-ico" aria-hidden="true"><img src="img/bat-hero.svg" alt="" width="42" height="68"></div>
         <h4>Батарейка Keeper</h4>
         <p>Легко меняйте и отправляйте TON токены и платите меньше комиссии в TRC-20</p>
         <a href="#" id="bat-supported" onclick="return false">Поддерживаемые транзакции</a>
       </div>
       <div class="bat-save">
-        <div class="ic" aria-hidden="true">⚡</div>
+        <div class="ic" aria-hidden="true"><img src="img/bat-promo.svg" alt="" width="44" height="44"></div>
         <div><div class="t">Экономия ≈ 50% на комиссиях TRON</div><div class="s">Платите батарейкой вместо TRX</div></div>
       </div>
       <div class="bat-plans" id="bat-plans">
-        <button class="bat-plan" data-plan="14.99" type="button"><span class="bic">🔋</span><span class="tx"><div class="price">$14,99 <span class="best">ВЫГОДНЕЕ ВСЕГО</span></div><div class="chg">2 938 зарядов</div></span><span class="chk"></span></button>
-        <button class="bat-plan on" data-plan="9.99" type="button"><span class="bic">🔋</span><span class="tx"><div class="price">$9,99</div><div class="chg">1 959 зарядов</div></span><span class="chk">✓</span></button>
-        <button class="bat-plan" data-plan="4.99" type="button"><span class="bic">🔋</span><span class="tx"><div class="price">$4,99</div><div class="chg">979 зарядов</div></span><span class="chk"></span></button>
+        <button class="bat-plan" data-plan="14.99" type="button">
+          <span class="bic"><img src="img/bat-plan-hi.svg" alt="" width="22" height="36"></span>
+          <span class="tx"><div class="price">$14,99 <span class="best">ВЫГОДНЕЕ ВСЕГО</span></div><div class="chg">2 938 зарядов</div></span>
+          <span class="chk"><img src="img/bat-check.svg" alt="" width="22" height="22"></span>
+        </button>
+        <button class="bat-plan on" data-plan="9.99" type="button">
+          <span class="bic"><img src="img/bat-plan-mid.svg" alt="" width="22" height="36"></span>
+          <span class="tx"><div class="price">$9,99</div><div class="chg">1 959 зарядов</div></span>
+          <span class="chk"><img src="img/bat-check.svg" alt="" width="22" height="22"></span>
+        </button>
+        <button class="bat-plan" data-plan="4.99" type="button">
+          <span class="bic"><img src="img/bat-plan-lo.svg" alt="" width="22" height="36"></span>
+          <span class="tx"><div class="price">$4,99</div><div class="chg">979 зарядов</div></span>
+          <span class="chk"><img src="img/bat-check.svg" alt="" width="22" height="22"></span>
+        </button>
       </div>
       <div class="bat-extra"><button type="button" id="bat-gift">Батарейка в подарок</button><button type="button" id="bat-hist">История зарядов</button></div>
       <div class="cta-row" style="padding:8px 20px 28px"><button class="cta2 on" id="bat-refill" type="button">Оплата через App Store</button></div>
@@ -4189,9 +4213,7 @@ $("#set-list").addEventListener("click", e => {
 
 function paintBatPlans() {
   document.querySelectorAll("#bat-plans .bat-plan").forEach(b => {
-    const on = b.dataset.plan === batPlan;
-    b.classList.toggle("on", on);
-    b.querySelector(".chk").textContent = on ? "✓" : "";
+    b.classList.toggle("on", b.dataset.plan === batPlan);
   });
 }
 function openBattery() {
