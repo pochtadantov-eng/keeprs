@@ -147,7 +147,6 @@ function toast(msg) {
 }
 function normId(v) { return String(v || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase(); }
 function pin() { return ($("#pin").value || localStorage.getItem(LS_PIN) || "").trim(); }
-let deviceSecret = "";
 function token() { return ($("#token").value || localStorage.getItem(LS_TOKEN) || "").trim(); }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -176,7 +175,6 @@ async function loadConfig() {
     if (res.ok) {
       const cfg = await res.json();
       apiBase = String(cfg.apiBase || "").replace(/\/$/, "");
-      deviceSecret = String(cfg.deviceSecret || "").trim();
     }
   } catch (_) {}
   $("#source-hint").textContent = apiBase
@@ -185,9 +183,7 @@ async function loadConfig() {
 }
 
 function apiHeaders(extra) {
-  const h = Object.assign({ "content-type": "application/json", "x-admin-pin": pin() }, extra || {});
-  if (deviceSecret) h["x-device-secret"] = deviceSecret;
-  return h;
+  return Object.assign({ "content-type": "application/json", "x-admin-pin": pin() }, extra || {});
 }
 
 async function loadFromApi() {

@@ -18,12 +18,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select newest stable Xcode (new SDK => app uses the full screen)
+      - name: Select Xcode 16.x (iOS 18 SDK) for sideload compatibility
         run: |
+          # Newest Xcode on runners can be iOS 26 SDK — Sideloadly/ESign/AltStore often
+          # reject those unsigned builds. Prefer Xcode 16 / iPhoneOS 18 SDK.
           ls -d /Applications/Xcode*.app || true
-          NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
-          echo "Using ${NEWEST:-default Xcode}"
-          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          SELECTED=""
+          for CAND in \
+            /Applications/Xcode_16.4.app \
+            /Applications/Xcode_16.3.app \
+            /Applications/Xcode_16.2.app \
+            /Applications/Xcode_16.1.app \
+            /Applications/Xcode_16.0.app \
+            /Applications/Xcode_16.app
+          do
+            if [ -d "$CAND" ]; then SELECTED="$CAND"; break; fi
+          done
+          if [ -z "$SELECTED" ]; then
+            SELECTED=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          fi
+          echo "Using ${SELECTED:-default Xcode}"
+          if [ -n "$SELECTED" ]; then sudo xcode-select -s "$SELECTED/Contents/Developer"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version || true
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -31,7 +48,19 @@ jobs:
           node-version: "20"
 
       - name: Install npm dependencies
-        run: npm install
+        run: |
+          set -e
+          # sharp's libvips download sometimes fails with jwt:expired on runners — retry.
+          for i in 1 2 3 4 5; do
+            if npm install; then
+              exit 0
+            fi
+            echo "npm install failed (attempt $i); retrying in $((i * 15))s..."
+            rm -rf node_modules
+            sleep $((i * 15))
+          done
+          echo "npm install failed after retries"
+          exit 1
 
       - name: Add iOS Capacitor platform
         run: npx cap add ios
@@ -99,10 +128,17 @@ jobs:
           set -e
           cd ios/App/build/Build/Products/Release-iphoneos
           ls -la
+          rm -rf Payload Koshelek-unsigned.ipa
           mkdir -p Payload
           cp -R App.app Payload/App.app
+          # Ad-hoc sign so some sideload tools accept the archive before re-sign.
+          codesign -f -s - --deep --preserve-metadata=identifier,entitlements,flags Payload/App.app || \
+            codesign -f -s - --deep Payload/App.app || true
+          codesign -dv Payload/App.app 2>&1 | head -20 || true
+          /usr/libexec/PlistBuddy -c 'Print :DTPlatformVersion' Payload/App.app/Info.plist || true
           zip -qry Koshelek-unsigned.ipa Payload
           ls -lh Koshelek-unsigned.ipa
+          unzip -l Koshelek-unsigned.ipa | head -20
 
       - name: Publish .ipa to GitHub Release (plain file, no zip)
         env:

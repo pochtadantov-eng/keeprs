@@ -29,6 +29,11 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false);
   const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
+  const [invites, setInvites] = useState([]);
+  const [inviteLabel, setInviteLabel] = useState("");
+  const [inviteMaxUses, setInviteMaxUses] = useState("1");
+  const [inviteUnlimited, setInviteUnlimited] = useState(false);
+  const [lastCreatedKey, setLastCreatedKey] = useState("");
   const [toast, setToast] = useState("");
   const [authenticated, setAuthenticated] = useState(false);
   const [bootstrap, setBootstrap] = useState(false);
@@ -50,11 +55,18 @@ export default function AdminPage() {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/users", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error === "unauthorized" ? "Нужен вход" : (data.error || res.status));
+      const [usersRes, invitesRes] = await Promise.all([
+        fetch("/api/users", { cache: "no-store" }),
+        fetch("/api/invites", { cache: "no-store" }),
+      ]);
+      const data = await usersRes.json();
+      if (!usersRes.ok) throw new Error(data.error === "unauthorized" ? "Нужен вход" : (data.error || usersRes.status));
       setMode(data.mode || "open");
       setUsers(data.users || []);
+      if (invitesRes.ok) {
+        const inv = await invitesRes.json();
+        setInvites(inv.invites || []);
+      }
     } catch (e) {
       setError(e.message || String(e));
     }
@@ -69,6 +81,36 @@ export default function AdminPage() {
     if (authenticated) loadUsers();
   }, [authenticated, loadUsers]);
 
+  const pinError = (data, status) => {
+    if (data?.error === "rate_limited") return "Слишком много попыток, подождите";
+    if (data?.error === "unauthorized") return "Неверный PIN";
+    if (data?.error === "admin_pin_unset") return "ADMIN_PIN не задан в секретах приложения";
+    if (data?.error === "sign_in_required") return "Сначала откройте приложение под своим Cursor-аккаунтом";
+    if (data?.detail) return `${data.error || "server"}: ${data.detail}`;
+    return data?.error || status || "Ошибка";
+  };
+
+  const loginWithPin = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/login/pin", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(pinError(data, res.status));
+      setAuthenticated(true);
+      setBootstrap(false);
+      showToast("Вход выполнен");
+      await loadUsers();
+    } catch (e) {
+      setError(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
   const setupPasskey = async () => {
     setBusy(true);
     setError("");
@@ -78,21 +120,16 @@ export default function AdminPage() {
         headers: { "content-type": "application/json", "x-admin-pin": pin },
       });
       const data = await res.json();
-      if (!res.ok) {
-        const msg =
-          data.error === "rate_limited" ? "Слишком много попыток, попробуйте позже" :
-          data.error === "unauthorized" ? "Неверный PIN" :
-          data.error || res.status;
-        throw new Error(msg);
-      }
-      const response = await startRegistration({ optionsJSON: data });
+      if (!res.ok) throw new Error(pinError(data, res.status));
+      const { challengeKey, ...optionsJSON } = data;
+      const response = await startRegistration({ optionsJSON });
       const verify = await fetch("/api/admin/register/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeKey: data.challengeKey, response }),
+        body: JSON.stringify({ challengeKey, response }),
       });
       const out = await verify.json().catch(() => ({}));
-      if (!verify.ok) throw new Error(out.error || verify.status);
+      if (!verify.ok) throw new Error(out.detail || out.error || verify.status);
       setAuthenticated(true);
       setBootstrap(false);
       showToast("Passkey добавлен");
@@ -107,17 +144,22 @@ export default function AdminPage() {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/admin/login/options", { method: "POST" });
+      if (!pin) throw new Error("Сначала введите ADMIN_PIN");
+      const res = await fetch("/api/admin/login/options", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-admin-pin": pin },
+      });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.status);
-      const response = await startAuthentication({ optionsJSON: data });
+      if (!res.ok) throw new Error(pinError(data, res.status));
+      const { challengeKey, ...optionsJSON } = data;
+      const response = await startAuthentication({ optionsJSON });
       const verify = await fetch("/api/admin/login/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeKey: data.challengeKey, response }),
+        body: JSON.stringify({ challengeKey, response }),
       });
       const out = await verify.json().catch(() => ({}));
-      if (!verify.ok) throw new Error(out.error || verify.status);
+      if (!verify.ok) throw new Error(out.detail || out.error || verify.status);
       setAuthenticated(true);
       showToast("Вход выполнен");
       await loadUsers();
@@ -131,7 +173,73 @@ export default function AdminPage() {
     await fetch("/api/admin/logout", { method: "POST" });
     setAuthenticated(false);
     setUsers([]);
+    setInvites([]);
+    setLastCreatedKey("");
     await loadSession();
+  };
+
+  const createInviteKey = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/invites", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          label: inviteLabel,
+          maxUses: inviteUnlimited ? null : Number(inviteMaxUses) || 1,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.status);
+      setLastCreatedKey(data.invite?.code || "");
+      setInviteLabel("");
+      showToast("Ключ создан");
+      await loadUsers();
+    } catch (e) {
+      showToast(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
+  const revokeInviteKey = async (id) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/invites", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "revoke", id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.status);
+      showToast("Ключ отозван");
+      await loadUsers();
+    } catch (e) {
+      showToast(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
+  const removeInviteKey = async (id) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/invites?id=" + encodeURIComponent(id), { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.status);
+      showToast("Ключ удалён");
+      await loadUsers();
+    } catch (e) {
+      showToast(e.message || String(e));
+    }
+    setBusy(false);
+  };
+
+  const copyText = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Скопировано");
+    } catch {
+      showToast(text);
+    }
   };
 
   const setUser = async (id, status, name) => {
@@ -199,38 +307,36 @@ export default function AdminPage() {
     >
       <h1 style={{ margin: "0 0 6px", fontSize: 28, letterSpacing: "-0.02em" }}>Кто пользуется Keeprs</h1>
       <p style={{ margin: "0 0 22px", color: "#8b97a8" }}>
-        Список устройств и доступ к ним. Для входа используйте passkey на вашем устройстве.
+        Список устройств и ключи доступа. Вход по ADMIN_PIN.
       </p>
 
       {!authenticated ? (
         <section style={card}>
-          <h2 style={h2}>{bootstrap ? "Первичная настройка" : "Вход в админку"}</h2>
-          {bootstrap ? (
-            <>
-              <input
-                type="password"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                placeholder="ADMIN_PIN"
-                style={input}
-              />
-              <p style={hint}>Один раз подтвердите ADMIN_PIN и привяжите passkey к вашему устройству.</p>
-              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                <button type="button" onClick={setupPasskey} style={btn} disabled={busy || !pin}>
-                  Привязать устройство
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p style={hint}>Войдите через passkey. После входа откроется список пользователей.</p>
-              <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-                <button type="button" onClick={loginPasskey} style={btn} disabled={busy}>
-                  Войти через passkey
-                </button>
-              </div>
-            </>
-          )}
+          <h2 style={h2}>Вход в админку</h2>
+          <input
+            type="password"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            placeholder="ADMIN_PIN"
+            style={input}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && pin) loginWithPin();
+            }}
+          />
+          <p style={hint}>
+            В private-приложении вход через Cursor. Иначе — PIN и кнопка «Войти».
+          </p>
+          <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+            <button type="button" onClick={loginWithPin} style={btn} disabled={busy || !pin}>
+              Войти
+            </button>
+            <button type="button" onClick={loadSession} style={btnSecondary} disabled={busy}>
+              Обновить
+            </button>
+            <button type="button" onClick={loginPasskey} style={btnSecondary} disabled={busy}>
+              Passkey
+            </button>
+          </div>
           {error ? <p style={{ ...hint, color: "#ff4766" }}>{error}</p> : null}
         </section>
       ) : (
@@ -259,6 +365,120 @@ export default function AdminPage() {
                 Применить
               </button>
             </div>
+          </section>
+
+          <section style={card}>
+            <h2 style={h2}>Ключи доступа</h2>
+            <p style={hint}>
+              Сгенерируйте ключ, отдайте человеку файл приложения и этот ключ. В режиме «Только разрешённые»
+              он вводит ключ на экране ожидания — и получает доступ.
+            </p>
+            <div style={{ display: "grid", gap: 10, gridTemplateColumns: "1fr 1fr", marginTop: 12 }}>
+              <input
+                value={inviteLabel}
+                onChange={(e) => setInviteLabel(e.target.value)}
+                placeholder="Заметка (кому)"
+                style={input}
+              />
+              <input
+                value={inviteMaxUses}
+                onChange={(e) => setInviteMaxUses(e.target.value)}
+                placeholder="Сколько раз"
+                inputMode="numeric"
+                disabled={inviteUnlimited}
+                style={input}
+              />
+            </div>
+            <label style={{ ...hint, display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
+              <input
+                type="checkbox"
+                checked={inviteUnlimited}
+                onChange={(e) => setInviteUnlimited(e.target.checked)}
+              />
+              Без лимита использований
+            </label>
+            <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+              <button type="button" style={btn} disabled={busy} onClick={createInviteKey}>
+                Сгенерировать ключ
+              </button>
+            </div>
+            {lastCreatedKey ? (
+              <div
+                style={{
+                  marginTop: 14,
+                  padding: "14px 16px",
+                  borderRadius: 14,
+                  background: "#0f141c",
+                  border: "1px solid #2a3545",
+                  display: "flex",
+                  gap: 10,
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 12, color: "#8b97a8", marginBottom: 4 }}>Новый ключ</div>
+                  <div style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 22, fontWeight: 700, letterSpacing: "0.12em" }}>
+                    {lastCreatedKey}
+                  </div>
+                </div>
+                <button type="button" style={btnSecondary} onClick={() => copyText(lastCreatedKey)}>
+                  Скопировать
+                </button>
+              </div>
+            ) : null}
+            {!invites.length ? (
+              <p style={{ ...hint, marginTop: 14 }}>Ключей пока нет.</p>
+            ) : (
+              <div style={{ overflowX: "auto", marginTop: 14 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr>
+                      {["Ключ", "Лимит", "Статус", ""].map((t) => (
+                        <th key={t} style={th}>
+                          {t}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invites.map((inv) => (
+                      <tr key={inv.id}>
+                        <td style={td}>
+                          <div style={{ fontFamily: "ui-monospace, Menlo, monospace", fontWeight: 700, letterSpacing: "0.08em" }}>
+                            {inv.code}
+                          </div>
+                          <div style={{ color: "#8b97a8", fontSize: 12 }}>{inv.label || "без заметки"}</div>
+                        </td>
+                        <td style={td}>
+                          {inv.uses}
+                          {inv.maxUses == null ? " / ∞" : ` / ${inv.maxUses}`}
+                        </td>
+                        <td style={td}>
+                          <span style={pill(inviteStateTone(inv.state))}>{labelInvite(inv.state)}</span>
+                        </td>
+                        <td style={td}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button type="button" style={miniSecondary} onClick={() => copyText(inv.code)}>
+                              Копировать
+                            </button>
+                            {inv.state === "active" ? (
+                              <button type="button" style={miniDanger} disabled={busy} onClick={() => revokeInviteKey(inv.id)}>
+                                Отозвать
+                              </button>
+                            ) : null}
+                            <button type="button" style={miniSecondary} disabled={busy} onClick={() => removeInviteKey(inv.id)}>
+                              Удалить
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <section style={card}>
@@ -361,6 +581,20 @@ function labelStatus(s) {
   if (s === "allowed") return "разрешён";
   if (s === "blocked") return "блок";
   return "ожидание";
+}
+
+function labelInvite(s) {
+  if (s === "active") return "активен";
+  if (s === "revoked") return "отозван";
+  if (s === "expired") return "истёк";
+  if (s === "exhausted") return "исчерпан";
+  return s || "—";
+}
+
+function inviteStateTone(s) {
+  if (s === "active") return "allowed";
+  if (s === "revoked") return "blocked";
+  return "pending";
 }
 
 function pill(status) {

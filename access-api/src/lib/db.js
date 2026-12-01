@@ -1,14 +1,82 @@
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 let pool;
 let local;
+let migrated;
+
+async function migrationsDir() {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(process.cwd(), "migrations"),
+    join(here, "../../migrations"),
+    join(here, "../../../migrations"),
+  ];
+  for (const dir of candidates) {
+    try {
+      await access(dir);
+      return dir;
+    } catch {
+      /* next */
+    }
+  }
+  return null;
+}
+
+async function ensurePostgresMigrations(client) {
+  await client.query(
+    "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
+  );
+  const done = new Set(
+    (await client.query("select name from schema_migrations")).rows.map((r) => r.name),
+  );
+  const dir = await migrationsDir();
+  const files = dir
+    ? (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()
+    : [];
+  for (const file of files.filter((f) => !done.has(f))) {
+    await client.query("begin");
+    try {
+      await client.query(await readFile(join(dir, file), "utf8"));
+      await client.query("insert into schema_migrations (name) values ($1)", [file]);
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    }
+  }
+  // Hard safety net if migration files were missed but tables are incomplete.
+  await client.query(`
+    create table if not exists rate_limits (
+      key text primary key,
+      window_start timestamptz not null default now(),
+      hits integer not null default 0,
+      blocked_until timestamptz
+    )
+  `);
+}
 
 export async function sql(text, params = []) {
   if (databaseUrl !== "") {
     pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    if (!migrated) {
+      migrated = (async () => {
+        const client = await pool.connect();
+        try {
+          await ensurePostgresMigrations(client);
+        } finally {
+          client.release();
+        }
+      })().catch((error) => {
+        migrated = undefined;
+        throw error;
+      });
+    }
+    await migrated;
     return (await pool.query(text, params)).rows;
   }
   local ??= startLocal().catch((error) => {
@@ -20,11 +88,12 @@ export async function sql(text, params = []) {
 
 async function startLocal() {
   const db = new PGlite();
-  const files = (await readdir("migrations").catch(() => []))
+  const dir = (await migrationsDir()) || "migrations";
+  const files = (await readdir(dir).catch(() => []))
     .filter((f) => f.endsWith(".sql"))
     .sort();
   for (const file of files) {
-    await db.exec(await readFile(`migrations/${file}`, "utf8"));
+    await db.exec(await readFile(join(dir, file), "utf8"));
   }
   return db;
 }
@@ -44,15 +113,21 @@ function timingSafeEqualStr(a, b) {
   return out === 0;
 }
 
-function clientIp(request) {
+/** Prefer platform IP; never trust the leftmost client-supplied X-Forwarded-For hop. */
+export function clientIp(request) {
+  const real = (request.headers.get("x-real-ip") || "").trim();
+  if (real) return real;
   const fwd = request.headers.get("x-forwarded-for") || "";
-  const first = fwd.split(",")[0].trim();
-  return first || "unknown";
+  const parts = fwd
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length) return parts[parts.length - 1];
+  return "unknown";
 }
 
 async function consumeAdminPinAttempt(request, ok) {
   const key = "admin-pin:" + clientIp(request);
-  const now = new Date();
   const rows = await sql(
     "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
     [key],
@@ -62,18 +137,20 @@ async function consumeAdminPinAttempt(request, ok) {
     return { ok: false, reason: "rate_limited" };
   }
 
-  const windowMs = 15 * 60 * 1000;
+  // 3 failed attempts → 2 hour lockout. Success clears the window.
+  const windowMs = 2 * 60 * 60 * 1000;
   const freshWindow =
     !row || Date.now() - new Date(row.window_start).getTime() > windowMs;
-  const hits = ok ? 0 : (freshWindow ? 1 : (row.hits || 0) + 1);
-  const blockedUntil = !ok && hits >= 8 ? new Date(Date.now() + windowMs) : null;
+  const hits = ok ? 0 : freshWindow ? 1 : (row.hits || 0) + 1;
+  const blockedUntil = !ok && hits >= 3 ? new Date(Date.now() + windowMs) : null;
 
   await sql(
     `insert into rate_limits (key, window_start, hits, blocked_until)
      values ($1, now(), $2, $3)
      on conflict (key) do update set
        window_start = case
-         when rate_limits.window_start < now() - interval '15 minutes' then now()
+         when $2 = 0 then now()
+         when rate_limits.window_start < now() - interval '2 hours' then now()
          else rate_limits.window_start
        end,
        hits = $2,
@@ -86,9 +163,12 @@ async function consumeAdminPinAttempt(request, ok) {
 }
 
 export async function consumeDeviceBudget(request, id, action) {
-  const key = `device:${action}:${clientIp(request)}:${id}`;
+  const key = `device:${action}:${clientIp(request)}:${id || "none"}`;
   const windowMs = 60 * 1000;
-  const limit = action === "heartbeat" ? 12 : 30;
+  const limit =
+    action === "heartbeat" ? 8 :
+    action === "redeem" ? 5 :
+    10;
   const rows = await sql(
     "select key, window_start, hits, blocked_until from rate_limits where key = $1 limit 1",
     [key],
@@ -117,34 +197,45 @@ export async function consumeDeviceBudget(request, id, action) {
   return { ok: true };
 }
 
-/** Admin: PIN only. No identity bypass and no default PIN. */
+/** Admin PIN check: env ADMIN_PIN (master) or in-app owner pin. */
 export async function adminAuthorized(request) {
-  const expected = process.env.ADMIN_PIN?.trim() ?? "";
-  if (!expected) return { ok: false, reason: "admin_pin_unset" };
-
-  const got =
+  const got = (
     request.headers.get("x-admin-pin") ||
     request.headers.get("x-admin-token") ||
-    "";
-  const pinOk = !!got && timingSafeEqualStr(got.trim(), expected);
+    ""
+  ).trim();
+
+  const expected = process.env.ADMIN_PIN?.trim() ?? "";
+  let pinOk = false;
+  if (got) {
+    if (expected && expected.length >= 4 && timingSafeEqualStr(got, expected)) {
+      pinOk = true;
+    } else {
+      try {
+        const { matchesOwnerPin } = await import("./owner");
+        pinOk = await matchesOwnerPin(got);
+      } catch {
+        pinOk = false;
+      }
+    }
+  }
+
+  // No master pin and no owner pin configured yet.
+  if (!expected && !pinOk) {
+    try {
+      const { ownerPinConfigured } = await import("./owner");
+      if (!(await ownerPinConfigured())) {
+        return { ok: false, reason: "admin_pin_unset" };
+      }
+    } catch {
+      return { ok: false, reason: "admin_pin_unset" };
+    }
+  }
+
   const rate = await consumeAdminPinAttempt(request, pinOk);
   if (!rate.ok) return rate;
   if (!pinOk) return { ok: false, reason: "unauthorized" };
   return { ok: true, via: "pin" };
-}
-
-/** Device APIs: require DEVICE_SECRET header. No shipped fallback. */
-export function deviceAuthorized(request) {
-  const expected = process.env.DEVICE_SECRET?.trim() ?? "";
-  if (!expected) return { ok: false, reason: "device_secret_unset" };
-  const got =
-    request.headers.get("x-device-secret") ||
-    request.headers.get("x-access-secret") ||
-    "";
-  if (!got || !timingSafeEqualStr(got.trim(), expected)) {
-    return { ok: false, reason: "unauthorized" };
-  }
-  return { ok: true };
 }
 
 const ORIGIN_ALLOW = new Set([
@@ -156,6 +247,7 @@ const ORIGIN_ALLOW = new Set([
   "http://127.0.0.1:3456",
   "http://localhost:8000",
   "http://127.0.0.1:8000",
+  "https://pochtadantov-eng.github.io",
 ]);
 
 export function corsHeaders(request) {
@@ -163,12 +255,16 @@ export function corsHeaders(request) {
   const headers = {
     "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
     "access-control-allow-headers":
-      "content-type,x-admin-pin,x-admin-token,x-device-secret,x-access-secret",
+      "content-type,x-admin-pin,x-admin-token,x-device-token,x-access-token",
     "access-control-max-age": "86400",
     "cache-control": "no-store",
     vary: "Origin",
   };
-  if (origin && (ORIGIN_ALLOW.has(origin) || /^https:\/\/([a-z0-9-]+\.)*cursor\.com$/i.test(origin))) {
+  if (
+    origin &&
+    (ORIGIN_ALLOW.has(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)*cursor\.com$/i.test(origin))
+  ) {
     headers["access-control-allow-origin"] = origin;
   }
   return headers;

@@ -1,7 +1,7 @@
+import { authorizeDeviceToken } from "../../../lib/devices";
 import {
   consumeDeviceBudget,
   corsHeaders,
-  deviceAuthorized,
   json,
   normId,
   serverError,
@@ -15,10 +15,6 @@ export async function OPTIONS(request) {
 }
 
 export async function GET(request) {
-  const auth = deviceAuthorized(request);
-  if (!auth.ok) {
-    return json(request, { error: auth.reason }, auth.reason === "device_secret_unset" ? 503 : 401);
-  }
   try {
     const id = normId(new URL(request.url).searchParams.get("id"));
     if (id.length < 4 || id.length > 16) {
@@ -26,6 +22,12 @@ export async function GET(request) {
     }
     const budget = await consumeDeviceBudget(request, id, "check");
     if (!budget.ok) return json(request, { error: budget.reason }, 429);
+
+    const identity = await authorizeDeviceToken(request, id);
+    if (!identity.ok) {
+      return json(request, { error: identity.reason }, 401);
+    }
+
     const modeRow = await sql("select value from settings where key = 'mode' limit 1");
     const mode = modeRow[0]?.value === "allowlist" ? "allowlist" : "open";
     const rows = await sql(

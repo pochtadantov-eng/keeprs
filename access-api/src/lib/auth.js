@@ -5,18 +5,29 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { json, serverError, sql } from "./db";
+import { getIdentity as getCursorIdentity } from "../../cursor/identity.js";
+import { adminAuthorized, json, serverError, sql } from "./db";
+
+export async function getIdentity(request) {
+  return getCursorIdentity(request);
+}
 
 const SESSION_COOKIE = "keeprs_admin_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 function rpIdFrom(request) {
+  const fwd = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  const host = fwd.split(",")[0].trim().split(":")[0];
+  if (host) return host;
   return new URL(request.url).hostname;
 }
 
 function originFrom(request) {
-  const url = new URL(request.url);
-  return url.origin;
+  const proto = (request.headers.get("x-forwarded-proto") || "https").split(",")[0].trim();
+  const fwd = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+  const host = fwd.split(",")[0].trim();
+  if (host) return `${proto}://${host}`;
+  return new URL(request.url).origin;
 }
 
 function randomId() {
@@ -102,7 +113,7 @@ export async function registrationOptions(request, userId) {
     rpName: "Keeprs Access",
     rpID,
     userName: userId,
-    userID: Buffer.from(userId, "utf8"),
+    userID: new TextEncoder().encode(userId),
     attestationType: "none",
     excludeCredentials: creds.map((c) => ({
       id: c.credential_id,
@@ -110,7 +121,7 @@ export async function registrationOptions(request, userId) {
     })),
     authenticatorSelection: {
       residentKey: "preferred",
-      userVerification: "preferred",
+      userVerification: "required",
     },
   });
   await saveChallenge(challengeKey, "register", options.challenge, userId);
@@ -126,7 +137,7 @@ export async function verifyRegistration(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: false,
+    requireUserVerification: true,
   });
   if (!verification.verified || !verification.registrationInfo) {
     return { ok: false, reason: "registration_failed" };
@@ -163,7 +174,7 @@ export async function authenticationOptions(request) {
       id: c.credential_id,
       transports: String(c.transports || "").split(",").filter(Boolean),
     })),
-    userVerification: "preferred",
+    userVerification: "required",
   });
   await saveChallenge(challengeKey, "login", options.challenge, "owner");
   return { ...options, challengeKey };
@@ -184,7 +195,7 @@ export async function verifyAuthentication(request, body) {
     expectedChallenge: record.challenge,
     expectedOrigin: originFrom(request),
     expectedRPID: rpIdFrom(request),
-    requireUserVerification: false,
+    requireUserVerification: true,
     credential: {
       id: cred.credential_id,
       publicKey: Buffer.from(cred.public_key, "base64url"),
@@ -222,6 +233,58 @@ export async function logoutAdminSession(request) {
 export async function bootstrapAllowed() {
   const rows = await sql("select count(*)::int as n from admin_credentials");
   return Number(rows[0]?.n || 0) === 0;
+}
+
+function ownerEmails() {
+  return String(process.env.ADMIN_OWNER_EMAIL || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function isOwnerIdentity(identity) {
+  const allowed = ownerEmails();
+  if (!allowed.length) return false;
+  const email = String(identity?.email || "").trim().toLowerCase();
+  return !!email && allowed.includes(email);
+}
+
+/**
+ * Admin APIs: owner Cursor identity, passkey/PIN session, or ADMIN_PIN header.
+ * Random signed-in Cursor users are never admin. PIN is for in-app owner tools
+ * (Capacitor) where browser cookies/passkeys are unavailable.
+ */
+export async function requireAdminAccess(request) {
+  const identity = await getCursorIdentity(request);
+  if (identity.verified && isOwnerIdentity(identity)) {
+    return { ok: true, via: identity.simulated ? "cursor-dev" : "cursor", identity };
+  }
+  // Local-only: allow simulated viewer when owner email is unset.
+  if (
+    identity.verified &&
+    identity.simulated &&
+    !process.env.CURSOR_APP_ID &&
+    !process.env.VERCEL &&
+    ownerEmails().length === 0
+  ) {
+    return { ok: true, via: "cursor-dev", identity };
+  }
+  const session = await requireAdminSession(request);
+  if (session.ok) return { ...session, via: "session" };
+
+  const pinHeader =
+    request.headers.get("x-admin-pin") || request.headers.get("x-admin-token");
+  if (pinHeader) {
+    const pin = await adminAuthorized(request);
+    if (pin.ok) return { ok: true, via: "pin" };
+    const status =
+      pin.reason === "rate_limited" ? 429 :
+      pin.reason === "admin_pin_unset" ? 503 :
+      401;
+    return { ok: false, response: json(request, { error: pin.reason || "unauthorized" }, status) };
+  }
+
+  return { ok: false, response: json(request, { error: "unauthorized" }, 401) };
 }
 
 export function authServerError(request) {
